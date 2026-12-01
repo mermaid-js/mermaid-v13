@@ -185,7 +185,7 @@ describe('layered keeps routes out of group titles (D850, #675)', () => {
     expect(ascii.text).toContain('Payments');
   });
 
-  it('keeps tight-group titles centred without overflowing the group frame (flowchart and 3-edge c4-beta)', async () => {
+  it('widens tight groups so crossed titles clear entering edges inside the frame (flowchart, ER, and 3-edge c4-beta; D857, #1364)', async () => {
     const tightFlow = [
       'flowchart TD',
       '  A[Order] --> B',
@@ -194,12 +194,37 @@ describe('layered keeps routes out of group titles (D850, #675)', () => {
       '  end',
     ].join('\n');
     const f = await renderAndCapture(tightFlow);
-    const box = f.model.groups.get('tight')!;
-    expect(box.title.x).toBeCloseTo(box.x, 6);
+    expect(titleCrossings(f.graph, f.model)).toEqual([]);
     expectTitlesInside(f.graph, f.model);
+    const box = f.model.groups.get('tight')!;
+    expect(box.title.x).toBeLessThan(box.x);
 
-    // 3-edge c4-beta tight container boundary case (#675): no clear horizontal span fits the
-    // boundary title, so it stays centred inside the boundary frame without overflowing.
+    // #1364: ER tight subgraphs clear both the entering relationship line and its zeroOrMore circle.
+    const md = await renderAndCapture(
+      await fixtureSource('er-diagram/baseline/text/markdown-emphasis.mmd')
+    );
+    expect(titleCrossings(md.graph, md.model)).toEqual([]);
+    expectTitlesInside(md.graph, md.model);
+    const sales = md.model.groups.get('s:Sales')!;
+    const salesTitle = md.graph.groups.find((g) => g.id === 's:Sales')!.title!;
+    const circle =
+      /<g class="marker zeroOrMore">[\s\S]*?<circle[^>]* cy="([^"]*)" r="([^"]*)"/.exec(md.svg);
+    expect(circle).not.toBeNull();
+    // Circle's top clears the bottom of the group title band.
+    expect(Number(circle![1]) - Number(circle![2])).toBeGreaterThan(
+      sales.title.y + salesTitle.height / 2
+    );
+    for (const file of [
+      'er-diagram/nightly-check/label-syntax.mmd',
+      'er-diagram/nightly-check/label-syntax-compat.mmd',
+    ]) {
+      const er = await renderAndCapture(await fixtureSource(file));
+      expect(titleCrossings(er.graph, er.model), file).toEqual([]);
+      expectTitlesInside(er.graph, er.model);
+    }
+
+    // 3-edge c4-beta tight container boundary case (#675, D857): boundary widens on the nearer
+    // side so its title shifts cleanly off all three entering edges inside the frame.
     const c4Tight = [
       'c4-beta container',
       'person customer "Customer" "A bank customer."',
@@ -227,6 +252,7 @@ describe('layered keeps routes out of group titles (D850, #675)', () => {
     const bx = Number(boundary![1]);
     const bw = Number(boundary![3]);
     const titleX = Number(boundary![5]);
-    expect(titleX).toBeCloseTo(bx + bw / 2, 1);
+    expect(titleX).toBeLessThan(bx + bw / 2);
+    expect(titleX).toBeGreaterThan(bx);
   });
 });

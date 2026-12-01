@@ -159,7 +159,7 @@ describe('layered group title clearing (D850, #675)', () => {
     }
   });
 
-  it('keeps a tight-group title centred without overflowing or altering routes when no clear slot fits', () => {
+  it('widens a tight group on the left (on a tie) so a wide crossed title clears the edge inside padding (D857, #1364)', () => {
     const wideTitle = { width: 180, height: 14 };
     const g = baseGraph(
       [
@@ -170,17 +170,21 @@ describe('layered group title clearing (D850, #675)', () => {
       [group('g', wideTitle)]
     );
     const model = layered(g);
+    expect(validateLayout(g, model)).toEqual([]);
+    expect(titleCrossings(g, model)).toEqual([]);
     const box = model.groups.get('g')!;
-    expect(box.title.x).toBeCloseTo(box.x, 6);
-    expect(box.title.x - wideTitle.width / 2).toBeGreaterThanOrEqual(
-      box.x - box.width / 2 + PAD - 1e-6
-    );
-    expect(box.title.x + wideTitle.width / 2).toBeLessThanOrEqual(
-      box.x + box.width / 2 - PAD + 1e-6
-    );
+    const rx = routeXInBand(model, 'e', 'g');
+    // Left side wins the tie: title sits `GAP` left of the route and `PAD` inside the left border,
+    // while the right side keeps only `PAD` past `b` (no wasted slack).
+    expect(box.title.x + wideTitle.width / 2).toBeCloseTo(rx - GAP, 4);
+    expect(box.title.x - wideTitle.width / 2).toBeCloseTo(box.x - box.width / 2 + PAD, 4);
+    expect(box.width).toBeCloseTo(PAD + wideTitle.width + GAP + 40 + PAD, 4);
+    // Entering edge stays straight vertical into `b`.
+    const pts = model.edges.get('e')!.points;
+    expect(pts[0]!.x).toBeCloseTo(pts[pts.length - 1]!.x, 4);
   });
 
-  it('keeps a 3-edge tight group centred when no horizontal gap between edges fits the title', () => {
+  it('widens a 3-edge tight group on the side needing less room so the title clears every edge (D857)', () => {
     const title = { width: 120, height: 14 };
     const g = baseGraph(
       [
@@ -197,9 +201,80 @@ describe('layered group title clearing (D850, #675)', () => {
       [group('g', title)]
     );
     const model = layered(g);
+    expect(validateLayout(g, model)).toEqual([]);
+    expect(titleCrossings(g, model)).toEqual([]);
     const box = model.groups.get('g')!;
-    expect(box.title.x).toBeCloseTo(box.x, 6);
-    expect(titleCrossings(g, model).length).toBeGreaterThan(0);
+    const left = box.title.x - title.width / 2;
+    const right = box.title.x + title.width / 2;
+    expect(left).toBeGreaterThanOrEqual(box.x - box.width / 2 + PAD - 1e-6);
+    expect(right).toBeLessThanOrEqual(box.x + box.width / 2 - PAD + 1e-6);
+    for (const eid of ['e1', 'e2', 'e3']) {
+      const rx = routeXInBand(model, eid, 'g');
+      expect(rx <= left - GAP + 1e-6 || rx >= right + GAP - 1e-6).toBe(true);
+    }
+  });
+
+  it('widens a tight group on the right when right adds less width than left (D857)', () => {
+    const title = { width: 160, height: 14 };
+    // `n1(40)` sits left of `n2(120)` so the group is 220 wide (`rx = 40`, centred title 30..190).
+    // Placing the 160-wide title right of `e` (46..206) adds only 6 px on the right, vs 146 px left.
+    const g = baseGraph(
+      [
+        { id: 'top', width: 40, height: 30 },
+        { id: 'n1', width: 40, height: 30, parent: 'g' },
+        { id: 'n2', width: 120, height: 30, parent: 'g' },
+      ],
+      [{ id: 'e', source: 'top', target: 'n1', minLen: 1 }],
+      [group('g', title)]
+    );
+    const model = layered(g);
+    expect(validateLayout(g, model)).toEqual([]);
+    expect(titleCrossings(g, model)).toEqual([]);
+    const box = model.groups.get('g')!;
+    const rx = routeXInBand(model, 'e', 'g');
+    expect(box.width).toBeCloseTo(226, 4);
+    expect(box.title.x - title.width / 2).toBeCloseTo(rx + GAP, 4);
+    expect(box.title.x + title.width / 2).toBeCloseTo(box.x + box.width / 2 - PAD, 4);
+  });
+
+  it('widens nested tight groups inner-first so outer groups inherit the added width (D857)', () => {
+    const g = baseGraph(
+      [
+        { id: 'top', width: 60, height: 30 },
+        { id: 'leaf', width: 80, height: 30, parent: 'inner' },
+      ],
+      [{ id: 'e', source: 'top', target: 'leaf', minLen: 1 }],
+      [
+        group('outer', { width: 110, height: 14 }),
+        group('inner', { width: 110, height: 14 }, { parent: 'outer' }),
+      ]
+    );
+    const model = layered(g);
+    expect(validateLayout(g, model)).toEqual([]);
+    expect(titleCrossings(g, model)).toEqual([]);
+    const outer = model.groups.get('outer')!;
+    const inner = model.groups.get('inner')!;
+    // Inner widened enough that outer only wraps inner with its own side padding (no double widening).
+    expect(outer.width).toBeCloseTo(inner.width + 2 * PAD, 4);
+  });
+
+  it('clears a 4-level stack of nested tight groups without hitting a fixed pass cap (D857)', () => {
+    const g = baseGraph(
+      [
+        { id: 'top', width: 60, height: 30 },
+        { id: 'leaf', width: 60, height: 30, parent: 'g3' },
+      ],
+      [{ id: 'e', source: 'top', target: 'leaf', minLen: 1 }],
+      [
+        group('g0', { width: 220, height: 14 }),
+        group('g1', { width: 180, height: 14 }, { parent: 'g0' }),
+        group('g2', { width: 140, height: 14 }, { parent: 'g1' }),
+        group('g3', { width: 100, height: 14 }, { parent: 'g2' }),
+      ]
+    );
+    const model = layered(g);
+    expect(validateLayout(g, model)).toEqual([]);
+    expect(titleCrossings(g, model)).toEqual([]);
   });
 
   it('leaves an uncrossed title centred and leaves routes and group dimensions unchanged', () => {

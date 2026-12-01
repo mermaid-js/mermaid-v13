@@ -38,7 +38,7 @@ import {
   type PortPlan,
   type Sides,
 } from './ports.ts';
-import { clearTitles } from './titles.ts';
+import { clearTitles, type TitleGrow } from './titles.ts';
 import { pxProfile, type LayoutMetrics } from '../units.ts';
 
 // A layout done again for its facing ports (D841): their sides, and how many more tries are left.
@@ -172,7 +172,14 @@ function check(graph: LayoutGraph): void {
 function grown(graph: LayoutGraph, dir: Dir, tight: boolean): LayoutModel {
   const hooks = gridHooks(graph.grid);
   const first = run(graph, dir, tight, hooks);
-  if (!hooks) return endLabels(graph, clearTitles(graph, first), 0);
+  if (!hooks)
+    return endLabels(
+      graph,
+      clearTitles(graph, first, tight ? TIGHT_PAD : 1, (titleGrow) =>
+        run(graph, dir, tight, hooks, undefined, titleGrow)
+      ),
+      0
+    );
   const done = hooks.grow(graph, first, (g) => run(g, dir, tight, hooks));
   return endLabels(done.graph, done.model, hooks.cell);
 }
@@ -314,7 +321,8 @@ function compoundNodes(
   graph: LayoutGraph,
   tight: boolean,
   scaled: Scaled,
-  cell: number
+  cell: number,
+  titleGrow?: TitleGrow
 ): { cnodes: CNode[]; index: Map<string, number>; bands: number[] } {
   const padScale = tight ? TIGHT_PAD : 1;
   const nodeCount = graph.nodes.length;
@@ -339,6 +347,8 @@ function compoundNodes(
     const padBottom = scaled(g.padding.bottom, padScale);
     bands.push(titleBand(g, c, scaled(g.padding.top, padScale), padBottom, cell));
     c.minW = (g.title?.width ?? 0) + 2 * c.padX;
+    const extra = titleGrow?.get(g.id);
+    if (extra) [c.extraL, c.extraR] = [extra.left, extra.right];
     c.seq = nodeCount + j;
     c.span = Infinity;
     cnodes.push(c);
@@ -452,14 +462,15 @@ function run(
   rootDir: Dir,
   tight: boolean,
   hooks?: GridHooks,
-  again?: Again
+  again?: Again,
+  titleGrow?: TitleGrow
 ): LayoutModel {
   const M = graph.metrics ?? pxProfile.engine;
   const scaled = scaler(hooks);
   // The room the frame of a group takes on the grid, and the margin the cells are counted from.
   const cell = hooks?.cell ?? 0;
   const nodeCount = graph.nodes.length;
-  const { cnodes, index, bands } = compoundNodes(graph, tight, scaled, cell);
+  const { cnodes, index, bands } = compoundNodes(graph, tight, scaled, cell, titleGrow);
 
   const ends = graph.edges.map((e) => [index.get(e.source)!, index.get(e.target)!] as const);
   hooks?.roomForMembers(cnodes, ends);
@@ -537,7 +548,7 @@ function run(
   };
   const tries = again?.tries ?? 4;
   const sides = plans && tries > 0 && misfits(graph, plans, ends, dirOf, (i) => boxes[i]!);
-  if (sides) return run(graph, rootDir, tight, hooks, { sides, tries: tries - 1 });
+  if (sides) return run(graph, rootDir, tight, hooks, { sides, tries: tries - 1 }, titleGrow);
   if (plans) grow(laid, routePoints(laid), margin);
   // Named sides are not read here: `honourSides` (`@mermaid-js/core/layout/sides`) draws them
   // on the model, called by the diagram that names them, and places the end labels again (D718).

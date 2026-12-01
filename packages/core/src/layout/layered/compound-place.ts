@@ -133,7 +133,12 @@ function fitLevel(c: Compound, level: Level): Fit {
   const contentW = vertical ? size.width : size.height;
   const contentH = vertical ? size.height : size.width;
   const padTop = group ? group.padTop : 0;
-  let boxW = Math.max(contentW + 2 * (group ? group.padX : 0), group ? group.minW : 0);
+  const padX = group ? group.padX : 0;
+  const widened = group !== undefined && (group.extraL > 0 || group.extraR > 0);
+  const slack = widened ? Math.max(0, (group.minW - contentW) / 2 - padX) : 0;
+  const padL = padX + (widened && group.extraL > 0 ? slack + group.extraL : 0);
+  const padR = padX + (widened && group.extraR > 0 ? slack + group.extraR : 0);
+  let boxW = Math.max(contentW + (widened ? padL + padR : 2 * padX), group ? group.minW : 0);
   // On the grid a frame wider than its content (a long title) keeps the content centred:
   // the slack is a whole number of cells either side.
   if (hooks && level.items.length > 0) boxW = hooks.centred(boxW, contentW);
@@ -156,7 +161,8 @@ function fitLevel(c: Compound, level: Level): Fit {
   };
   const bandH = ownBand(c, f) + opt.portSep * +level.ports.some((p) => p.below);
   f.boxH = contentH + padTop + bandH + (group ? group.padBottom : 0);
-  f.offX = hooks ? hooks.floor((f.boxW - contentW) / 2) : (f.boxW - contentW) / 2;
+  const innerOff = widened ? (f.boxW - contentW - padL - padR) / 2 + padL : (f.boxW - contentW) / 2;
+  f.offX = hooks ? hooks.floor((f.boxW - contentW) / 2) : innerOff;
   f.offY = padTop + bandH;
   return f;
 }

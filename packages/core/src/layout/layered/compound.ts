@@ -31,6 +31,9 @@ export interface CNode {
   padTop: number;
   padBottom: number;
   minW: number;
+  // Extra room on the left or right of a group when widening to clear a crossed title (D857).
+  extraL: number;
+  extraR: number;
   // A group's title: in the bottom padding, not the top; -1 at the left, 0 in the middle, 1 at
   // the right.
   titleLow: boolean;
@@ -130,6 +133,8 @@ export function cnode(w: number, h: number, parent = -1): CNode {
     padTop: 0,
     padBottom: 0,
     minW: 0,
+    extraL: 0,
+    extraR: 0,
     titleLow: false,
     titleSide: 0,
     seq: 0,

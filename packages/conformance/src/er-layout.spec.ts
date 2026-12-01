@@ -75,9 +75,15 @@ describe('layered over parser-produced ER graphs', () => {
       for (const { id, model } of models) {
         const { graph, laid } = build(model, units);
         // In px a self-loop clears its two ends (36 out, the zero circle behind a crow's foot,
-        // plus loopGap 6) and ends along a side are a mark's 18 plus minPitch 8 apart (#124).
+        // plus loopGap 6), ends along a side are a mark's 18 plus minPitch 8 apart (#124), and
+        // group border ports sit a mark's 36 from the entity side (#1364, D857).
         if (units.grid === undefined)
-          expect(graph.metrics, id).toEqual({ ...units.engine, loop: 42, portPitch: 26 });
+          expect(graph.metrics, id).toEqual({
+            ...units.engine,
+            loop: 42,
+            portPitch: 26,
+            portSep: 36,
+          });
         else expect(graph.metrics, id).toBe(units.engine);
         expect(graph.grid, id).toBe(units.grid);
         const problems = validateLayout(graph, laid);

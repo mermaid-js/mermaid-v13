@@ -47,10 +47,12 @@ export function endSize(units: UnitProfile): EndSize {
 }
 
 /**
- * The engine metrics for an ER graph. In px every end has a mark, wider than the engine's
- * arrowhead: a self-loop reaches past both of its ends by `loopGap` before it turns (its label
- * sits `loopGap` further out), and edge ends along one side are a mark's span plus `minPitch`
- * apart when the side has room. The cell profile is unchanged: its ends fit its own metrics.
+ * The engine metrics for an ER graph. In px every end has a mark, wider and longer than the
+ * engine's arrowhead: a self-loop reaches past both of its ends by `loopGap` before it turns (its
+ * label sits `loopGap` further out), edge ends along one side are a mark's span plus `minPitch`
+ * apart when the side has room, and group border ports sit at least a mark's reach from the
+ * entity's side so cardinality marks clear the group's border and title band (#124, #1364). The
+ * cell profile is unchanged: its ends fit its own metrics.
  */
 export function erMetrics(units: UnitProfile): LayoutMetrics {
   const m = units.engine;
@@ -60,5 +62,6 @@ export function erMetrics(units: UnitProfile): LayoutMetrics {
     ...m,
     loop: Math.max(m.loop, end.reach + m.loopGap),
     portPitch: Math.max(m.portPitch, end.span + m.minPitch),
+    portSep: Math.max(m.portSep, end.reach),
   };
 }
