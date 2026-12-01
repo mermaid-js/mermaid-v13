@@ -55,9 +55,51 @@ function withTerminalPositions(
 describe('class render: multiplicity viewBox (#1317)', () => {
   it('expands the viewBox to include a protruding multiplicity on a narrow edge', async () => {
     const r = await render('classDiagram\n  G "many" -- "1" H');
-    const [, , vw] = viewBoxOf(r.svg);
+    const [vx, , vw] = viewBoxOf(r.svg);
+    expect(vx).toBeLessThan(0);
     expect(vw).toBeGreaterThan(Math.ceil(r.layout.width));
     expect(assertMultiplicitiesInsideViewBox(r.svg, r.layout)).toBe(2);
+  });
+
+  it('keeps every multiplicity inside the viewBox in the #1317 Customer and RL samples', async () => {
+    const customer = await render(`classDiagram
+  class Customer {
+    +String name
+    +String email
+  }
+  class Order {
+    +String id
+    +Date placedAt
+    +total() Money
+  }
+  class LineItem {
+    +int quantity
+  }
+  class Payment {
+    <<interface>>
+    +authorise() bool
+  }
+  Customer "1" --> "*" Order : places
+  Order "1" *-- "*" LineItem : contains
+  Order --> Payment : settled by`);
+    expect(assertMultiplicitiesInsideViewBox(customer.svg, customer.layout)).toBe(4);
+
+    const rl = await render(`classDiagram
+  direction RL
+  class Student {
+    -idCard : IdCard
+  }
+  class IdCard{
+    -id : int
+    -name : string
+  }
+  class Bike{
+    -id : int
+    -name : string
+  }
+  Student "1" --o "1" IdCard : carries
+  Student "1" --o "1" Bike : rides`);
+    expect(assertMultiplicitiesInsideViewBox(rl.svg, rl.layout)).toBe(4);
   });
 
   it('grows a negative origin when a multiplicity extends past the left or top edge (engine-agnostic)', async () => {

@@ -56,3 +56,20 @@ export function hits(a: Rect, b: Rect): boolean {
   const e = 1e-6;
   return a.x0 < b.x1 - e && b.x0 < a.x1 - e && a.y0 < b.y1 - e && b.y0 < a.y1 - e;
 }
+
+/** True when `r` (grown by `pad`) meets the segment from `a` to `b`. */
+export function hitsSegment(r: Rect, a: Point, b: Point, pad = 1): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const clip = (o: number, d: number, lo: number, hi: number): boolean => {
+    if (Math.abs(d) < 1e-9) return o > lo && o < hi;
+    const u = (lo - o) / d;
+    const v = (hi - o) / d;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+    return t0 < t1;
+  };
+  return (
+    clip(a.x, b.x - a.x, r.x0 - pad, r.x1 + pad) && clip(a.y, b.y - a.y, r.y0 - pad, r.y1 + pad)
+  );
+}

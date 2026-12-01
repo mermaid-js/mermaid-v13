@@ -24,7 +24,7 @@ import {
   type CEdge,
   type CNode,
 } from './compound.ts';
-import { hits, markerRect, OUTWARD, rectOf, type Rect } from './end-markers.ts';
+import { hits, hitsSegment, markerRect, OUTWARD, rectOf, type Rect } from './end-markers.ts';
 import { gridHooks, type GridHooks } from './grid.ts';
 import { gridObstacles, type GridBorders } from './grid-obstacles.ts';
 import type { LayeredOptions } from './layered.ts';
@@ -177,13 +177,13 @@ function grown(graph: LayoutGraph, dir: Dir, tight: boolean): LayoutModel {
 }
 
 // The engine's edge for `e` from item `src` to `dst`: its label's size, the ends with a head
-// (D682), its end labels with the room before each, `gap` past a middle label (D607), and where
-// its ends with a port are held (D794).
+// (D682), its end labels with the room before each (D819, amending D607), and where its ends with
+// a port are held (D794).
 function toCEdge(
   graph: LayoutGraph,
   e: LayoutEdge,
   [src, dst]: readonly [number, number],
-  gap: number,
+  sideways: (i: number) => boolean,
   plan?: (PortPlan | undefined)[]
 ): CEdge {
   const ce: CEdge = {
@@ -198,19 +198,38 @@ function toCEdge(
   };
   if (e.heads) ce.heads = +e.heads.target | (2 * +e.heads.source);
   if (plan) [ce.srcDx, ce.dstDx] = [plan[0]?.dx, plan[1]?.dx];
-  if (e.startLabel) ce.start = { ...e.startLabel, along: before(graph, e, false) + gap };
-  if (e.endLabel) ce.end = { ...e.endLabel, along: before(graph, e, true) + gap };
+  if (e.startLabel) {
+    const deep = sideways(src) ? e.startLabel.width : e.startLabel.height;
+    ce.start = { ...e.startLabel, along: before(graph, e, false, deep) };
+  }
+  if (e.endLabel) {
+    const deep = sideways(dst) ? e.endLabel.width : e.endLabel.height;
+    ce.end = { ...e.endLabel, along: before(graph, e, true, deep) };
+  }
   return ce;
 }
 
-// The room along an edge before an end label (D102): `endLabelAlong` past the end's own marker,
-// and at the target past `headRoom` where that is longer (D607).
-function before(graph: LayoutGraph, e: LayoutEdge, head: boolean): number {
-  const marker = (head ? e.endMarker : e.startMarker)?.length ?? 0;
-  return (
-    (graph.metrics ?? pxProfile.engine).endLabelAlong +
-    Math.max(marker, head ? (graph.headRoom ?? 0) : 0)
-  );
+// Effective marker dimensions at an edge end; at the target, `headRoom` applies unless `heads.target` is false.
+function endMarker(
+  graph: LayoutGraph,
+  e: LayoutEdge,
+  head: boolean
+): { length: number; width: number } {
+  const m = head ? e.endMarker : e.startMarker;
+  const length = m?.length ?? 0;
+  return {
+    length: head && e.heads?.target !== false ? Math.max(length, graph.headRoom ?? 0) : length,
+    width: m?.width ?? 0,
+  };
+}
+
+// The room along an edge before an end label (D102, D819): in px, enough for the label's centre
+// at `(25 + marker) / 2` from the box (at least `endLabelAlong` off the box); on the grid,
+// `endLabelAlong` past the marker.
+function before(graph: LayoutGraph, e: LayoutEdge, head: boolean, deep: number): number {
+  const along = (graph.metrics ?? pxProfile.engine).endLabelAlong;
+  const marker = endMarker(graph, e, head).length;
+  return graph.grid ? along + marker : Math.max((25 + marker - deep) / 2, along);
 }
 
 // A group's title (`titlePosition`): `bottom-…` puts it and its room below the content, `…-left`
@@ -485,8 +504,7 @@ function run(
       const far = (loops.count[src]! & 1) === 0;
       loops.side[src] = loopRoom(cnodes[src]!, e, sideways(src), round, far, M);
     }
-    // An end label next to a middle label keeps `endLabelAlong` from it too (D607).
-    return toCEdge(graph, e, [src, dst], e.label ? M.endLabelAlong : 0, plans?.[k]);
+    return toCEdge(graph, e, [src, dst], sideways, plans?.[k]);
   });
 
   const opt = layeredOptions(graph, tight, scaled, M, hooks);
@@ -543,15 +561,13 @@ function run(
   return laid;
 }
 
-// Edge-end labels (D102), placed once the routes are final: each sits beside the segment that
-// leaves its end's side, `endLabelAlong` out past its end's own marker (the target's at least
-// past the arrowhead's room, D607) and `endLabelAcross` off the line, on the side of the line the
-// route does not turn towards. Where that would cover a label already placed (any edge's middle label, or an end
-// label placed before it, or any edge's end marker, `LayoutEdge.startMarker`) it takes the other side, and where both would, it moves further out
-// along the segment on whichever side needs less, past what is in the way. It never moves onto a
-// node or a group's title. On the grid all of it is whole cells: the label starts in the row or
-// column `along` cells past the end cell, `across` blank cells off the line, and it also moves
-// past every route's end cell and every group border row (column) it would cover.
+// Edge-end labels (D102, D819), placed once the routes are final: each sits beside its end on
+// v12's fixed side (right of the line seen from the start, left seen from the end), at
+// `(25 + marker) / 2` along and `10 + marker / 2` across in px (measured from the box, keeping
+// clear of the box, line and marker). Where that would cover a label, marker or edge segment it
+// takes the other side, and where both collide with labels/markers it moves further out on
+// whichever side needs less, never onto a node or group title. On the grid all of it is whole
+// cells, clear of route ends and group borders.
 export function endLabels(graph: LayoutGraph, model: LayoutModel, grid: number): LayoutModel {
   if (!graph.edges.some((e) => e.startLabel ?? e.endLabel)) return model;
   const M = graph.metrics ?? pxProfile.engine;
@@ -561,11 +577,13 @@ export function endLabels(graph: LayoutGraph, model: LayoutModel, grid: number):
     if (g.title && placed) walls.push(rectOf(placed.title, g.title));
   }
   const taken: Rect[] = [];
+  const segments: [Point, Point][] = [];
   for (const e of graph.edges) {
     const placed = model.edges.get(e.id);
     if (e.label && placed?.label) taken.push(rectOf(placed.label, e.label));
     if (!placed || placed.points.length < 2) continue;
     const { points, ports } = placed;
+    if (!grid) for (let i = 1; i < points.length; i++) segments.push([points[i - 1]!, points[i]!]);
     const straight = graph.routing === 'straight';
     if (e.startMarker)
       taken.push(markerRect(points, OUTWARD[ports.source], e.startMarker, straight));
@@ -574,23 +592,33 @@ export function endLabels(graph: LayoutGraph, model: LayoutModel, grid: number):
   }
   const { ends, ...borders } = gridObstacles(model, grid);
   taken.push(...ends);
-  const around = { walls, taken, borders };
+  const around = { walls, taken, borders, segments };
   const across = M.endLabelAcross;
+  const along = M.endLabelAlong;
   for (const e of graph.edges) {
     if (!e.startLabel && !e.endLabel) continue;
     const placed = model.edges.get(e.id);
     if (!placed || placed.points.length === 0) continue;
     const { points, ports } = placed;
     if (e.startLabel) {
-      const room = { along: before(graph, e, false), across, grid };
-      const at = endLabelAt(points, ports.source, e.startLabel, room, around);
+      const at = endLabelAt(
+        points[0]!,
+        ports.source,
+        e.startLabel,
+        { along, across, grid, marker: endMarker(graph, e, false) },
+        around
+      );
       placed.startLabel = at;
       taken.push(rectOf(at, e.startLabel));
     }
     if (e.endLabel) {
-      const back = [...points].reverse();
-      const head = { along: before(graph, e, true), across, grid };
-      const at = endLabelAt(back, ports.target, e.endLabel, head, around);
+      const at = endLabelAt(
+        points.at(-1)!,
+        ports.target,
+        e.endLabel,
+        { along, across, grid, marker: endMarker(graph, e, true) },
+        around
+      );
       placed.endLabel = at;
       taken.push(rectOf(at, e.endLabel));
     }
@@ -598,58 +626,72 @@ export function endLabels(graph: LayoutGraph, model: LayoutModel, grid: number):
   return model;
 }
 
-// The centre of a label of `size` at the end `points[0]`, whose route leaves through `side`,
-// clear of `walls` (nodes, titles), of the labels `taken` and of the group `borders` it moves
-// across.
+// The centre of a label of `size` at the end `p`, whose route leaves through `side`, clear of
+// `walls` (nodes, titles), `taken` (labels, markers), `segments` (edge paths) and group `borders`.
 function endLabelAt(
-  points: readonly RoutePoint[],
+  p: Point,
   side: Side,
   size: { width: number; height: number },
-  { along, across, grid }: { along: number; across: number; grid: number },
-  obstacles: { walls: readonly Rect[]; taken: readonly Rect[]; borders: GridBorders }
+  {
+    along,
+    across,
+    grid,
+    marker,
+  }: { along: number; across: number; grid: number; marker: { length: number; width: number } },
+  obstacles: {
+    walls: readonly Rect[];
+    taken: readonly Rect[];
+    borders: GridBorders;
+    segments: readonly [Point, Point][];
+  }
 ): Point {
   const { walls, borders } = obstacles;
-  const p = points[0]!;
   const { axis, sign } = OUTWARD[side];
   const taken = [...obstacles.taken, ...(axis === 'y' ? borders.rows : borders.columns)];
   const cross = axis === 'x' ? 'y' : 'x';
-  let lean = 0;
-  for (const q of points) {
-    const d = q[cross] - p[cross];
-    if (Math.abs(d) > 1e-6) {
-      lean = Math.sign(d);
-      break;
-    }
-  }
   const deep = axis === 'x' ? size.width : size.height;
   const wide = axis === 'x' ? size.height : size.width;
+  // D819: in px, `(25 + marker) / 2` along and `10 + marker / 2` across, measured from the box
+  // (keeping at least `along` off the box and `across` / marker half-width clear of the line).
+  const baseAlong = grid
+    ? along + marker.length + deep / 2 - grid / 2
+    : Math.max((25 + marker.length) / 2, along + deep / 2);
+  const baseAcross = grid
+    ? grid / 2 + across + wide / 2
+    : Math.max(10 + marker.length / 2, Math.max(across, marker.width / 2 + 2) + wide / 2);
   const at = (away: number, push: number): Point => {
-    const out = p[axis] + sign * (along + push + deep / 2 - grid / 2);
-    const off = p[cross] + away * (grid / 2 + across + wide / 2);
+    const out = p[axis] + sign * (baseAlong + push);
+    const off = p[cross] + away * baseAcross;
     return axis === 'x' ? { x: out, y: off } : { x: off, y: out };
   };
-  // How far out along the segment the label must move on side `away` to clear the labels in
-  // its way, or undefined where that runs into a wall.
-  const pushFor = (away: number): number | undefined => {
+  // How far out along the segment the label must move on side `away` to clear `taken`, or
+  // undefined where that runs into a wall or any of `segments`.
+  const pushFor = (away: number, segments: readonly [Point, Point][]): number | undefined => {
     let push = 0;
+    const lo = axis === 'x' ? 'x0' : 'y0';
+    const hi = axis === 'x' ? 'x1' : 'y1';
     for (let tries = 0; tries <= taken.length; tries++) {
       const r = rectOf(at(away, push), size);
       if (walls.some((w) => hits(r, w))) return undefined;
       const hit = taken.find((t) => hits(r, t));
-      if (!hit) return push;
-      const lo = axis === 'x' ? 'x0' : 'y0';
-      const hi = axis === 'x' ? 'x1' : 'y1';
+      if (!hit) return segments.some(([u, v]) => hitsSegment(r, u, v)) ? undefined : push;
       const by = sign > 0 ? hit[hi] - r[lo] : r[hi] - hit[lo];
       push += grid ? Math.ceil(by / grid - 1e-9) * grid : by;
     }
     return undefined;
   };
-  const first = lean > 0 ? -1 : 1;
-  const a = pushFor(first);
-  const b = pushFor(-first);
-  if (a !== undefined && (b === undefined || a <= b)) return at(first, a);
-  if (b !== undefined) return at(-first, b);
-  return at(first, 0);
+  // Fixed v12 side (D819): right of the outgoing line (`startLabelRight`), left of the incoming
+  // line (`endLabelLeft`), which is `+sign` on `y` for horizontal ends and `-sign` on `x` for vertical.
+  const first = axis === 'x' ? sign : -sign;
+  const pick = (segments: readonly [Point, Point][]): Point | undefined => {
+    const a = pushFor(first, segments);
+    const b = pushFor(-first, segments);
+    if (a !== undefined && (b === undefined || a <= b)) return at(first, a);
+    return b !== undefined ? at(-first, b) : undefined;
+  };
+  return (
+    (obstacles.segments.length ? pick(obstacles.segments) : undefined) ?? pick([]) ?? at(first, 0)
+  );
 }
 
 const FLOW_START: Readonly<Record<Dir, Side>> = {

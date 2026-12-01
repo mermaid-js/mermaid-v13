@@ -370,8 +370,8 @@ note "floating"`);
     expect(out.class!.interfaces[0]!.parent).toBe('s:N');
   });
 
-  // #363: a cardinality stands past its end's marker, and clear of the relation's own label.
-  const ALONG = pxProfile.engine.endLabelAlong;
+  // D819 (amends D607 / #363): a cardinality sits `(25 + marker) / 2` along and `10 + marker / 2`
+  // across from its class box (beside the marker), clear of the relation's own label.
   // Each marker type with the marker at the target end, then at the source end.
   const ARROWS: [RelationType, string, string][] = [
     ['aggregation', '--o', 'o--'],
@@ -387,7 +387,7 @@ note "floating"`);
     ])
   ) as [RelationType, string, string, string][];
   it.each(MARKED)(
-    '%s %s: the %s cardinality is past the marker, clear of the label',
+    '%s %s: the %s cardinality sits at D819 box offset beside the marker, clear of the label',
     async (kind, dir, at, arrow) => {
       const out = await lay(`classDiagram\ndirection ${dir}\nA "1" ${arrow} "*" B : uses`);
       const ge = out.class!.graph.edges[0]!;
@@ -399,18 +399,119 @@ note "floating"`);
       expect(marker.length).toBe(MARKER_ROOM[kind]);
       const p = head ? placed.points.at(-1)! : placed.points[0]!;
       const axis = dir === 'TB' ? 'y' : 'x';
+      const cross = axis === 'y' ? 'x' : 'y';
       const dim = axis === 'y' ? 'height' : 'width';
-      // Distance along the flow from the end to the near side of a box, and to its far side.
+      // Distance along the flow from the end to the centre, near side and far side of a box.
       const span = (c: { x: number; y: number }, s: { width: number; height: number }) => {
         const d = Math.abs(c[axis] - p[axis]);
         return [d - s[dim] / 2, d + s[dim] / 2] as const;
       };
       const [near, far] = span(centre, size);
-      expect.soft(near, 'past the marker').toBeGreaterThanOrEqual(marker.length - 1e-6);
+      expect.soft(Math.abs(centre[axis] - p[axis]), 'along').toBeCloseTo((25 + marker.length) / 2);
+      expect.soft(Math.abs(centre[cross] - p[cross]), 'across').toBeCloseTo(10 + marker.length / 2);
+      expect.soft(near, 'outside the box').toBeGreaterThanOrEqual(pxProfile.engine.endLabelAlong);
       const [labelNear] = span(placed.label!, ge.label!);
-      expect.soft(labelNear - far, 'clear of the label').toBeGreaterThanOrEqual(ALONG - 1e-6);
+      expect.soft(labelNear - far, 'clear of the label').toBeGreaterThanOrEqual(-1e-6);
     }
   );
+
+  // #1317 (D819): v12 fixed sides, symmetric box-measured offsets, and collision fallback off edge paths.
+  it('places #1317 multiplicities on opposite v12 sides, box-measured and clear of edge paths', async () => {
+    const segmentHit = (
+      c: { x: number; y: number },
+      s: { width: number; height: number },
+      a: { x: number; y: number },
+      b: { x: number; y: number }
+    ): boolean => {
+      let t0 = 0;
+      let t1 = 1;
+      for (const [o, d, lo, hi] of [
+        [a.x, b.x - a.x, c.x - s.width / 2, c.x + s.width / 2],
+        [a.y, b.y - a.y, c.y - s.height / 2, c.y + s.height / 2],
+      ] as const) {
+        if (Math.abs(d) < 1e-9) {
+          if (o <= lo || o >= hi) return false;
+        } else {
+          const u = (lo - o) / d;
+          const v = (hi - o) / d;
+          t0 = Math.max(t0, Math.min(u, v));
+          t1 = Math.min(t1, Math.max(u, v));
+          if (t0 >= t1) return false;
+        }
+      }
+      return true;
+    };
+    const clearOfPaths = (out: Awaited<ReturnType<typeof lay>>) => {
+      const segments = [...out.edges.values()].flatMap((e) =>
+        e.points.slice(1).map((q, i) => [e.points[i]!, q] as const)
+      );
+      for (const ge of out.class!.graph.edges) {
+        const pe = out.edges.get(ge.id)!;
+        for (const [s, c] of [
+          [ge.startLabel, pe.startLabel],
+          [ge.endLabel, pe.endLabel],
+        ] as const) {
+          if (!s || !c) continue;
+          for (const [u, v] of segments) expect(segmentHit(c, s, u, v), ge.id).toBe(false);
+        }
+      }
+    };
+
+    // 1. Narrow symmetric edge: opposite v12 sides, identical distance from each box.
+    const narrow = await lay('classDiagram\n  G "many" -- "1" H');
+    const gh = narrow.edges.get(narrow.class!.graph.edges[0]!.id)!;
+    expect(gh.startLabel!.x).toBeLessThan(gh.points[0]!.x);
+    expect(gh.endLabel!.x).toBeGreaterThan(gh.points.at(-1)!.x);
+    expect(gh.startLabel!.y - gh.points[0]!.y).toBeCloseTo(12.5);
+    expect(gh.points.at(-1)!.y - gh.endLabel!.y).toBeCloseTo(12.5);
+    clearOfPaths(narrow);
+
+    // 2. Customer/Order/LineItem/Payment: opposite sides on straight edge, clear of bends.
+    const customer = await lay(`classDiagram
+  class Customer {
+    +String name
+    +String email
+  }
+  class Order {
+    +String id
+    +Date placedAt
+    +total() Money
+  }
+  class LineItem {
+    +int quantity
+  }
+  class Payment {
+    <<interface>>
+    +authorise() bool
+  }
+  Customer "1" --> "*" Order : places
+  Order "1" *-- "*" LineItem : contains
+  Order --> Payment : settled by`);
+    const co = customer.edges.get(customer.class!.graph.edges[0]!.id)!;
+    expect(co.startLabel!.x).toBeLessThan(co.points[0]!.x);
+    expect(co.endLabel!.x).toBeGreaterThan(co.points.at(-1)!.x);
+    expect(co.startLabel!.y - co.points[0]!.y).toBeCloseTo(12.5);
+    expect(co.points.at(-1)!.y - co.endLabel!.y).toBeCloseTo((25 + MARKER_ROOM.dependency) / 2);
+    clearOfPaths(customer);
+
+    // 3. RL Student/IdCard/Bike: sibling start label flips off sibling edge path.
+    const rl = await lay(`classDiagram
+  direction RL
+  class Student {
+    -idCard : IdCard
+  }
+  class IdCard{
+    -id : int
+    -name : string
+  }
+  class Bike{
+    -id : int
+    -name : string
+  }
+  Student "1" --o "1" IdCard : carries
+  Student "1" --o "1" Bike : rides`);
+    clearOfPaths(rl);
+  });
 
   it('takes direction, spacing and diagramPadding from the diagram and class config', async () => {
     const out = await lay('classDiagram\ndirection LR\nA --> B', {

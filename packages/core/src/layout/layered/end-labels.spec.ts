@@ -61,6 +61,151 @@ describe('layered: edge-end labels', () => {
     expect(start.y0).toBeGreaterThanOrEqual(a.y + a.height / 2);
     expect(end.y1).toBeLessThanOrEqual(b.y - b.height / 2);
   });
+
+  // D819: fixed v12 sides (`startLabelRight` / `endLabelLeft`) — right of the line seen from the
+  // start, left of the line seen from the end (opposite sides on a straight edge).
+  it.each([
+    ['TB', 'x', -1, 1],
+    ['BT', 'x', 1, -1],
+    ['LR', 'y', 1, -1],
+    ['RL', 'y', -1, 1],
+  ] as const)(
+    '%s: places start and end labels on fixed opposite v12 sides (D819)',
+    (dir, cross, startSign, endSign) => {
+      const model = layered(pair(dir));
+      const e = model.edges.get('ab')!;
+      expect(Math.sign(e.startLabel![cross] - e.points[0]![cross])).toBe(startSign);
+      expect(Math.sign(e.endLabel![cross] - e.points.at(-1)![cross])).toBe(endSign);
+    }
+  );
+});
+
+// True when `r` intersects segment `(a, b)` (expanded by `pad`).
+function hitsSegment(r: Rect, a: Point, b: Point, pad = 0): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  for (const [o, d, lo, hi] of [
+    [a.x, b.x - a.x, r.x0 - pad, r.x1 + pad],
+    [a.y, b.y - a.y, r.y0 - pad, r.y1 + pad],
+  ] as const) {
+    if (Math.abs(d) < 1e-9) {
+      if (o <= lo || o >= hi) return false;
+    } else {
+      const u = (lo - o) / d;
+      const v = (hi - o) / d;
+      t0 = Math.max(t0, Math.min(u, v));
+      t1 = Math.min(t1, Math.max(u, v));
+      if (t0 >= t1) return false;
+    }
+  }
+  return true;
+}
+
+describe('layered: edge-end labels avoid edge paths (D819, #1317)', () => {
+  const MULT: Size = { width: 6, height: 13 };
+
+  it('RL fan: flips to the opposite side instead of sitting on a sibling edge', () => {
+    const graph: LayoutGraph = {
+      direction: 'RL',
+      nodes: [
+        { id: 'student', width: 138, height: 109 },
+        { id: 'idcard', width: 125, height: 131 },
+        { id: 'bike', width: 125, height: 131 },
+      ],
+      edges: [
+        {
+          id: 'si',
+          source: 'student',
+          target: 'idcard',
+          minLen: 1,
+          label: { width: 65, height: 27 },
+          startLabel: MULT,
+          endLabel: MULT,
+          endMarker: { length: 20, width: 12 },
+        },
+        {
+          id: 'sb',
+          source: 'student',
+          target: 'bike',
+          minLen: 1,
+          label: { width: 51, height: 27 },
+          startLabel: MULT,
+          endLabel: MULT,
+          endMarker: { length: 20, width: 12 },
+        },
+      ],
+      groups: [],
+      spacing: { node: 50, rank: 50, edge: 20 },
+      routing: 'stepped',
+    };
+    const model = layered(graph);
+    expect(validateLayout(graph, model)).toEqual([]);
+    const segments = [...model.edges.values()].flatMap((e) =>
+      e.points.slice(1).map((q, i) => [e.points[i]!, q] as const)
+    );
+    for (const e of graph.edges) {
+      const placed = model.edges.get(e.id)!;
+      for (const [end, at] of [
+        ['start', placed.startLabel!],
+        ['end', placed.endLabel!],
+      ] as const) {
+        const r = rect(at, MULT);
+        for (const [u, v] of segments) {
+          expect(hitsSegment(r, u, v), `${e.id} ${end} overlaps edge segment`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('TB bend: flips to the opposite side when the preferred side crosses its own bend', () => {
+    const graph: LayoutGraph = {
+      direction: 'TB',
+      nodes: [
+        { id: 'order', width: 139, height: 149 },
+        { id: 'item', width: 117, height: 109 },
+        { id: 'pay', width: 157, height: 128 },
+      ],
+      edges: [
+        {
+          id: 'oi',
+          source: 'order',
+          target: 'item',
+          minLen: 1,
+          label: { width: 76, height: 27 },
+          startLabel: MULT,
+          endLabel: MULT,
+          startMarker: { length: 20, width: 12 },
+          heads: { source: true, target: false },
+        },
+        {
+          id: 'op',
+          source: 'order',
+          target: 'pay',
+          minLen: 1,
+          label: { width: 88, height: 27 },
+          endMarker: { length: 13, width: 12 },
+        },
+      ],
+      groups: [],
+      spacing: { node: 50, rank: 50, edge: 20 },
+      routing: 'stepped',
+    };
+    const model = layered(graph);
+    expect(validateLayout(graph, model)).toEqual([]);
+    const segments = [...model.edges.values()].flatMap((e) =>
+      e.points.slice(1).map((q, i) => [e.points[i]!, q] as const)
+    );
+    const oi = model.edges.get('oi')!;
+    for (const [end, at] of [
+      ['start', oi.startLabel!],
+      ['end', oi.endLabel!],
+    ] as const) {
+      const r = rect(at, MULT);
+      for (const [u, v] of segments) {
+        expect(hitsSegment(r, u, v), `oi ${end} overlaps edge segment`).toBe(false);
+      }
+    }
+  });
 });
 
 describe('layered: edge-end labels clear of end markers (#201)', () => {
@@ -368,26 +513,33 @@ describe('layered: edge-end labels on every fixture edge (grid: 1)', () => {
   });
 });
 
-// #363: an end label stands past its own end's marker (at the target, past `headRoom` where the
-// marker is shorter), and `endLabelAlong` clear of its edge's middle label; the gap grows to it.
-describe('layered: room for end labels past their markers (#363)', () => {
-  const ALONG = pxProfile.engine.endLabelAlong;
+// D819 (amends D607 / #363): in px, each end label sits `(25 + marker) / 2` along the line and
+// `10 + marker / 2` across it (measured from the box, not shifted by a middle label), staying
+// clear of its box, marker and middle label.
+describe('layered: box-measured end-label offsets (D819)', () => {
+  const MULT: Size = { width: 6, height: 13 };
   const LABEL: Size = { width: 40, height: 20 };
   const marked = (dir: LayoutGraph['direction'], length: number, label: boolean): LayoutGraph => ({
     ...pair(dir),
     edges: [
       {
-        ...pair(dir).edges[0]!,
+        id: 'ab',
+        source: 'a',
+        target: 'b',
+        minLen: 1,
+        startLabel: MULT,
+        endLabel: MULT,
         ...(label ? { label: LABEL } : {}),
-        startMarker: { length, width: 12 },
-        endMarker: { length, width: 12 },
+        ...(length > 0
+          ? { startMarker: { length, width: 12 }, endMarker: { length, width: 12 } }
+          : { heads: { source: false, target: false } }),
       },
     ],
     headRoom: 7,
     routing: 'stepped',
   });
   const cases = (['TB', 'BT', 'LR', 'RL'] as const).flatMap((dir) =>
-    [20, 3].flatMap((length) => [true, false].map((label) => [dir, length, label] as const))
+    [0, 13, 20].flatMap((length) => [false, true].map((label) => [dir, length, label] as const))
   );
   it.each(cases)('%s, marker %d, middle label %s', (dir, length, label) => {
     const graph = marked(dir, length, label);
@@ -395,19 +547,28 @@ describe('layered: room for end labels past their markers (#363)', () => {
     expect(validateLayout(graph, model)).toEqual([]);
     const e = model.edges.get('ab')!;
     const [axis, sign] = FLOW[dir];
-    const dim = axis === 'x' ? 'width' : 'height';
-    const lo = (c: Point, s: Size): number => sign * c[axis] - s[dim] / 2;
-    const hi = (c: Point, s: Size): number => sign * c[axis] + s[dim] / 2;
-    const a = model.nodes.get('a')!;
-    const b = model.nodes.get('b')!;
-    const eps = 1e-6;
-    expect.soft(lo(e.startLabel!, ONE) - hi(a, a)).toBeGreaterThanOrEqual(ALONG + length - eps);
-    expect
-      .soft(lo(b, b) - hi(e.endLabel!, MANY))
-      .toBeGreaterThanOrEqual(ALONG + Math.max(length, 7) - eps);
-    if (!label) return;
-    expect.soft(lo(e.label!, LABEL) - hi(e.startLabel!, ONE)).toBeGreaterThanOrEqual(ALONG - eps);
-    expect.soft(lo(e.endLabel!, MANY) - hi(e.label!, LABEL)).toBeGreaterThanOrEqual(ALONG - eps);
+    const cross = axis === 'x' ? 'y' : 'x';
+    const wide = axis === 'x' ? MULT.height : MULT.width;
+    const pStart = e.points[0]!;
+    const pEnd = e.points.at(-1)!;
+    const expectedAlong = (25 + length) / 2;
+    const expectedAcross = Math.max(10 + length / 2, pxProfile.engine.endLabelAcross + wide / 2);
+    expect(sign * (e.startLabel![axis] - pStart[axis])).toBeCloseTo(expectedAlong, 5);
+    expect(sign * (pEnd[axis] - e.endLabel![axis])).toBeCloseTo(expectedAlong, 5);
+    expect(Math.abs(e.startLabel![cross] - pStart[cross])).toBeCloseTo(expectedAcross, 5);
+    expect(Math.abs(e.endLabel![cross] - pEnd[cross])).toBeCloseTo(expectedAcross, 5);
+    // Adding a middle label keeps the same distance from the box.
+    if (label) {
+      const bare = layered(marked(dir, length, false)).edges.get('ab')!;
+      expect(sign * (e.startLabel![axis] - pStart[axis])).toBeCloseTo(
+        sign * (bare.startLabel![axis] - bare.points[0]![axis]),
+        5
+      );
+      expect(sign * (pEnd[axis] - e.endLabel![axis])).toBeCloseTo(
+        sign * (bare.points.at(-1)![axis] - bare.endLabel![axis]),
+        5
+      );
+    }
   });
 
   it('moves nothing for markers on an edge without end labels', () => {

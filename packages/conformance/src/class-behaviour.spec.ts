@@ -162,8 +162,9 @@ describe('class render: structure', () => {
     const clipped = await draw('classDiagram\n  G "many" -- "1" H');
     const [bx, by, bw, bh] = viewBoxOf(bare.tree);
     const [cx, cy, cw, ch] = viewBoxOf(clipped.tree);
-    expect([cx, cy, ch]).toEqual([bx, by, bh]);
-    // `many` sits to the right of the narrow G--H boxes and would clip against `bw` (51).
+    expect([cy, ch, cx + cw]).toEqual([by, bh, bx + bw]);
+    // Under D819, `many` sits to the left of the narrow G--H boxes and extends past `bx` (0).
+    expect(cx).toBeLessThan(bx);
     expect(cw).toBeGreaterThan(bw + 10);
 
     // Multiplicities that already sit inside the layout bounds keep the exact same viewBox.
