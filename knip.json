@@ -90,6 +90,13 @@
       "project": ["src/**/*.ts"]
     }
   },
+  "vitest": {
+    "entry": [
+      "packages/*/src/**/*.spec.ts",
+      "tools/**/*.spec.ts",
+      "e2e/helpers/{mmd-snapshots,argos-metadata,platform-harness}.spec.ts"
+    ]
+  },
   "ignore": [
     ".claude/**",
     "tools/**/fixtures/**",
