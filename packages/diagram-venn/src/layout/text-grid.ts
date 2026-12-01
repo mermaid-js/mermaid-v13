@@ -133,21 +133,6 @@ export function firstAreaOverlap(
   return undefined;
 }
 
-/** Maximum `y + height` of nodes in `target` overlapped by any node of `mover`, or undefined. */
-function maxCollisionBottom(target: GridIndex, mover: GridIndex): number | undefined {
-  if (target.nodes.length === 0 || mover.nodes.length === 0) return undefined;
-  if (!overlaps(target.bounds, mover.bounds)) return undefined;
-  let bottom = -Infinity;
-  for (const n of mover.nodes) {
-    if (!overlaps(target.bounds, n.label)) continue;
-    for (const hit of findGridOverlaps(target, n.label)) {
-      const y = hit.label.y + hit.label.height;
-      if (y > bottom) bottom = y;
-    }
-  }
-  return Number.isFinite(bottom) ? bottom : undefined;
-}
-
 /** One area's working state across Phases 1 and 2. */
 interface AreaState {
   readonly key: string;
@@ -156,12 +141,9 @@ interface AreaState {
   readonly centre: Point;
   readonly inner: Readonly<Circle>;
   readonly v12Grid: Rect;
-  readonly v12Cols: number;
   readonly region: AreaRegion;
   readonly own: PlacedLabel | undefined;
-  lifted: PlacedLabel | undefined;
   grid: Rect;
-  cols: number;
   fontSize: number;
   placed: VennTextNodeLayout[];
   index: GridIndex;
@@ -171,11 +153,31 @@ interface AreaState {
 /** Result of trying to place an area's grid at a specific font size and column count. */
 interface Candidate {
   readonly grid: Rect;
-  readonly cols: number;
   readonly fontSize: number;
   readonly placed: VennTextNodeLayout[];
   readonly lifted: PlacedLabel | undefined;
   readonly fits: boolean;
+}
+
+/** Options controlling `fitArea` during Phase 1 vs Phase 2. */
+interface FitOptions {
+  readonly minTop?: number;
+  /** Keep the area's already-committed label unchanged (used after Phase-1 label lifting). */
+  readonly freezeLabel?: boolean;
+}
+
+/** Font-level search specification shared between `tryFont` and `tryCandidate`. */
+interface FontTrySpec {
+  readonly font: FontKey;
+  readonly lift: boolean;
+  readonly others: readonly PlacedLabel[];
+  readonly minTop?: number;
+  readonly freezeLabel?: boolean;
+}
+
+/** Candidate placement specification with a chosen column count. */
+interface TrySpec extends FontTrySpec {
+  readonly cols: number;
 }
 
 /** Visible text centre point, or undefined for a disjoint area. */
@@ -183,15 +185,15 @@ function visibleCentre(centre: TextCentre | undefined): Point | undefined {
   return centre && !centre.disjoint ? { x: centre.x, y: centre.y } : undefined;
 }
 
-/** Places `nodes` into `grid` of `cols` columns using `font`. */
+/** Places `nodes` into `grid` using `layout.cols` and `layout.font`. */
 function placeNodes(
   nodes: VennModel['textNodes'],
-  cols: number,
   grid: Rect,
-  font: FontKey,
+  layout: { readonly cols: number; readonly font: FontKey },
   parts: TextGridParts
 ): VennTextNodeLayout[] {
   const { cellFactor } = VENN_METRICS;
+  const { cols, font } = layout;
   const rows = Math.max(1, Math.ceil(nodes.length / cols));
   const cellW = grid.width / cols;
   const cellH = grid.height / rows;
@@ -273,23 +275,16 @@ function maxWordWidth(nodes: VennModel['textNodes'], font: FontKey, measure: Tex
   return wide;
 }
 
-/** O(1) candidate column counts for `nodes` at `font` inside `region`. */
-function candidateCols(
-  nodes: VennModel['textNodes'],
-  font: FontKey,
-  region: AreaRegion,
-  centre: Point,
-  v12Grid: Rect,
-  parts: TextGridParts
-): number[] {
-  const n = nodes.length;
+/** O(1) candidate column counts for `state` at `font`. */
+function candidateCols(state: AreaState, font: FontKey, parts: TextGridParts): number[] {
+  const n = state.nodes.length;
   const base = Math.max(1, Math.ceil(Math.sqrt(n)));
-  const span = bandInterval(region, centre.y, centre.y, centre.x);
-  const vSpan = verticalSpan(region, centre.x, centre.y);
-  const availW = span ? span.hi - span.lo : v12Grid.width;
-  const availH = vSpan ? vSpan.hi - vSpan.lo : v12Grid.height;
-  const word = maxWordWidth(nodes, font, parts.measure);
-  const wideW = Math.max(availW, v12Grid.width);
+  const span = bandInterval(state.region, state.centre.y, state.centre.y, state.centre.x);
+  const vSpan = verticalSpan(state.region, state.centre.x, state.centre.y);
+  const availW = span ? span.hi - span.lo : state.v12Grid.width;
+  const availH = vSpan ? vSpan.hi - vSpan.lo : state.v12Grid.height;
+  const word = maxWordWidth(state.nodes, font, parts.measure);
+  const wideW = Math.max(availW, state.v12Grid.width);
   const wordCols = word > 0 ? Math.max(1, Math.floor((wideW * VENN_METRICS.cellFactor) / word)) : n;
   const v12 = Math.max(1, Math.min(base, wordCols));
   const aspect =
@@ -308,21 +303,19 @@ function placeInSpan(span: Interval, width: number, preferX: number): number {
   return mid - width / 2;
 }
 
-/** Measures `nodes` at `font` inside a grid `width` wide of `cols` columns. */
+/** Measures `nodes` inside a grid of `(cols, width, font)`. */
 function measureGrid(
   nodes: VennModel['textNodes'],
-  cols: number,
-  width: number,
-  font: FontKey,
+  layout: { readonly cols: number; readonly width: number; readonly font: FontKey },
   measure: TextMeasure
 ): { height: number; tallest: number; maxWidth: number } {
   const { cellFactor } = VENN_METRICS;
-  const rows = Math.max(1, Math.ceil(nodes.length / cols));
-  const boxW = (width / cols) * cellFactor;
+  const rows = Math.max(1, Math.ceil(nodes.length / layout.cols));
+  const boxW = (layout.width / layout.cols) * cellFactor;
   let tallest = 0;
   let maxWidth = 0;
   for (const n of nodes) {
-    const t = measure(n.label ?? n.id, font, boxW, n.markdown);
+    const t = measure(n.label ?? n.id, layout.font, boxW, n.markdown);
     if (t.height > tallest) tallest = t.height;
     if (t.width > maxWidth) maxWidth = t.width;
   }
@@ -330,20 +323,23 @@ function measureGrid(
 }
 
 /**
- * Fits `nodes` in `cols` columns starting at `top` inside `region`, narrowing/shifting horizontally
- * to the widest valid band `[xMin, xMax]` across the grid's rows.
+ * Fits `state`'s nodes in `band.cols` columns starting at `band.top` inside `state.region`,
+ * narrowing/shifting horizontally to the widest valid band `[xMin, xMax]` across the grid's rows.
  */
 function layoutBand(
   state: AreaState,
-  cols: number,
-  font: FontKey,
-  top: number,
+  band: { readonly cols: number; readonly font: FontKey; readonly top: number },
   parts: TextGridParts
 ): { grid: Rect; placed: VennTextNodeLayout[]; inRegion: boolean } {
   const m = VENN_METRICS;
+  const { cols, font, top } = band;
   const rows = Math.max(1, Math.ceil(state.nodes.length / cols));
   let width = state.v12Grid.width;
-  let { height, tallest, maxWidth } = measureGrid(state.nodes, cols, width, font, parts.measure);
+  let { height, tallest, maxWidth } = measureGrid(
+    state.nodes,
+    { cols, width, font },
+    parts.measure
+  );
   let x = state.centre.x - width / 2;
 
   for (let pass = 0; pass < m.gridPasses; pass++) {
@@ -358,7 +354,7 @@ function layoutBand(
     const target = needed > state.v12Grid.width ? avail : Math.min(state.v12Grid.width, avail);
     const nextW = Math.min(avail, Math.max(1e-6, target));
     const nextX = placeInSpan(span, nextW, state.centre.x);
-    const next = measureGrid(state.nodes, cols, nextW, font, parts.measure);
+    const next = measureGrid(state.nodes, { cols, width: nextW, font }, parts.measure);
     const same = Math.abs(nextW - width) <= 1e-6 && Math.abs(next.height - height) <= 1e-6;
     width = nextW;
     height = next.height;
@@ -369,7 +365,7 @@ function layoutBand(
   }
 
   const grid: Rect = { x, y: top, width, height };
-  const placed = placeNodes(state.nodes, cols, grid, font, parts);
+  const placed = placeNodes(state.nodes, grid, { cols, font }, parts);
   const inRegion = placed.every((n) => rectInRegion(n.label, state.region));
   return { grid, placed, inRegion };
 }
@@ -379,20 +375,22 @@ function layoutBand(
  * + grid), while never overlapping other labels and never moving below its original position.
  */
 function liftOwnLabel(
+  state: AreaState,
   own: PlacedLabel,
-  gridHeight: number,
-  gap: number,
-  region: AreaRegion,
-  centre: Point,
-  others: readonly PlacedLabel[]
+  spec: {
+    readonly gridHeight: number;
+    readonly gap: number;
+    readonly others: readonly PlacedLabel[];
+  }
 ): PlacedLabel {
-  const vSpan = verticalSpan(region, centre.x, centre.y) ?? interiorYBounds(region);
+  const vSpan =
+    verticalSpan(state.region, state.centre.x, state.centre.y) ?? interiorYBounds(state.region);
   if (!vSpan) return own;
-  const total = own.height + gap + gridHeight;
+  const total = own.height + spec.gap + spec.gridHeight;
   let y = Math.min(own.y, Math.max(vSpan.lo, (vSpan.lo + vSpan.hi - total) / 2));
-  for (let pass = 0; pass <= others.length; pass++) {
+  for (let pass = 0; pass <= spec.others.length; pass++) {
     const trial: PlacedLabel = { ...own, y };
-    const met = others.filter((l) => overlaps(trial, l));
+    const met = spec.others.filter((l) => overlaps(trial, l));
     if (met.length === 0) return trial;
     const pushed = Math.max(y, ...met.map((l) => l.y + l.height));
     if (pushed >= own.y) return own;
@@ -401,34 +399,28 @@ function liftOwnLabel(
   return own;
 }
 
-/** Places a grid starting at `startTop`, stepping down below any area label a node meets. */
+/** Places a grid starting at `spec.startTop`, stepping down below any area label a node meets. */
 function placeClearOfLabels(
   state: AreaState,
-  cols: number,
-  font: FontKey,
-  startTop: number,
-  activeLabels: readonly PlacedLabel[],
+  spec: {
+    readonly cols: number;
+    readonly font: FontKey;
+    readonly startTop: number;
+    readonly activeLabels: readonly PlacedLabel[];
+  },
   parts: TextGridParts
 ): { grid: Rect; placed: VennTextNodeLayout[]; inRegion: boolean } {
+  const { cols, font, activeLabels } = spec;
   const gap = scaledGap(font.size, parts);
-  let top = startTop;
-  let res = layoutBand(state, cols, font, top, parts);
+  let top = spec.startTop;
+  let res = layoutBand(state, { cols, font, top }, parts);
   for (let step = 0; step <= activeLabels.length; step++) {
     const met = labelsMet(res.placed, activeLabels);
     if (met.length === 0) return res;
     top = Math.max(...met.map((l) => l.y + l.height + gap));
-    res = layoutBand(state, cols, font, top, parts);
+    res = layoutBand(state, { cols, font, top }, parts);
   }
   return res;
-}
-
-/** Options for trying one candidate placement of an area. */
-interface TrySpec {
-  readonly cols: number;
-  readonly font: FontKey;
-  readonly lift: boolean;
-  readonly others: readonly PlacedLabel[];
-  readonly minTop?: number;
 }
 
 /** Clamps `y` to be at least `minTop` when `minTop` is given. */
@@ -442,24 +434,24 @@ function tryLabelledCandidate(
   spec: TrySpec,
   parts: TextGridParts
 ): Candidate {
-  const { cols, font, lift, others, minTop } = spec;
+  const { cols, font, lift, others, minTop, freezeLabel } = spec;
   const gap = scaledGap(font.size, parts);
-  let label = own;
-  if (lift) {
-    const est = measureGrid(state.nodes, cols, state.v12Grid.width, font, parts.measure);
-    label = liftOwnLabel(own, est.height, gap, state.region, state.centre, others);
+  const committed = freezeLabel ? (parts.labels.get(state.key) ?? own) : own;
+  let label = committed;
+  if (lift && !freezeLabel) {
+    const est = measureGrid(state.nodes, { cols, width: state.v12Grid.width, font }, parts.measure);
+    label = liftOwnLabel(state, own, { gridHeight: est.height, gap, others });
   }
   const below = label.y + label.height + gap;
-  const startTop = clampTop(lift ? below : Math.max(state.v12Grid.y, below), minTop);
+  const startTop = clampTop(lift || freezeLabel ? below : Math.max(state.v12Grid.y, below), minTop);
   const active = [label, ...others];
-  const res = placeClearOfLabels(state, cols, font, startTop, active, parts);
+  const res = placeClearOfLabels(state, { cols, font, startTop, activeLabels: active }, parts);
   const clear = labelsMet(res.placed, active).length === 0;
   return {
     grid: res.grid,
-    cols,
     fontSize: font.size,
     placed: res.placed,
-    lifted: lift && label.y !== own.y ? label : undefined,
+    lifted: lift && !freezeLabel && label.y !== own.y ? label : undefined,
     fits: res.inRegion && clear,
   };
 }
@@ -485,14 +477,13 @@ function unlabelledStarts(
 /** Tries placing an unlabelled area at `(cols, font)`. */
 function tryUnlabelledCandidate(state: AreaState, spec: TrySpec, parts: TextGridParts): Candidate {
   const { cols, font, others, minTop } = spec;
-  const est = measureGrid(state.nodes, cols, state.v12Grid.width, font, parts.measure);
+  const est = measureGrid(state.nodes, { cols, width: state.v12Grid.width, font }, parts.measure);
   let fallback: Candidate | undefined;
-  for (const start of unlabelledStarts(state, est.height, minTop)) {
-    const res = placeClearOfLabels(state, cols, font, start, others, parts);
+  for (const startTop of unlabelledStarts(state, est.height, minTop)) {
+    const res = placeClearOfLabels(state, { cols, font, startTop, activeLabels: others }, parts);
     const clear = labelsMet(res.placed, others).length === 0;
     const choice: Candidate = {
       grid: res.grid,
-      cols,
       fontSize: font.size,
       placed: res.placed,
       lifted: undefined,
@@ -511,34 +502,32 @@ function tryCandidate(state: AreaState, spec: TrySpec, parts: TextGridParts): Ca
     : tryUnlabelledCandidate(state, spec, parts);
 }
 
-/** Tries all O(1) candidate column counts at `font` and `lift`, returning the first fit or best fallback. */
-function tryFont(
-  state: AreaState,
-  font: FontKey,
-  lift: boolean,
-  others: readonly PlacedLabel[],
-  parts: TextGridParts,
-  minTop?: number
-): Candidate {
-  const colsList = candidateCols(
-    state.nodes,
-    font,
-    state.region,
-    state.centre,
-    state.v12Grid,
-    parts
-  );
+/** Tries all O(1) candidate column counts for `spec`, returning the first fit or best fallback. */
+function tryFont(state: AreaState, spec: FontTrySpec, parts: TextGridParts): Candidate {
+  const colsList = candidateCols(state, spec.font, parts);
   let fallback: Candidate | undefined;
   for (const cols of colsList) {
-    const choice = tryCandidate(
-      state,
-      { cols, font, lift, others, ...(minTop !== undefined ? { minTop } : {}) },
-      parts
-    );
+    const choice = tryCandidate(state, { ...spec, cols }, parts);
     if (choice.fits) return choice;
     fallback ??= choice;
   }
   return fallback!;
+}
+
+/** Commits a chosen `Candidate` onto `state`, updating `parts.labels` unless frozen. */
+function applyCandidate(
+  state: AreaState,
+  choice: Candidate,
+  commit: { readonly overflow: boolean; readonly freezeLabel: boolean },
+  parts: TextGridParts
+): boolean {
+  state.grid = choice.grid;
+  state.fontSize = choice.fontSize;
+  state.placed = choice.placed;
+  state.mode = commit.overflow ? 'overflow' : 'fitted';
+  state.index = indexTextGrid(choice.grid, choice.placed);
+  if (state.own && !commit.freezeLabel) parts.labels.set(state.key, choice.lifted ?? state.own);
+  return commit.overflow;
 }
 
 /**
@@ -546,29 +535,36 @@ function tryFont(
  * font size down to `minTextFontSize` → floor fallback (`overflow: true`). Returns whether it
  * overflowed.
  */
-function fitArea(state: AreaState, parts: TextGridParts, minTop?: number): boolean {
+function fitArea(state: AreaState, parts: TextGridParts, options: FitOptions = {}): boolean {
+  const { minTop, freezeLabel = false } = options;
   const others = otherLabelsOf(parts.labels, state.key);
   const full = parts.font;
-  const atFull = tryFont(state, full, false, others, parts, minTop);
-  if (atFull.fits) return applyCandidate(state, atFull, false, parts);
+  const base = {
+    others,
+    ...(minTop !== undefined ? { minTop } : {}),
+    ...(freezeLabel ? { freezeLabel } : {}),
+  };
 
-  if (state.own && minTop === undefined) {
-    const lifted = tryFont(state, full, true, others, parts, minTop);
-    if (lifted.fits) return applyCandidate(state, lifted, false, parts);
+  const atFull = tryFont(state, { ...base, font: full, lift: false }, parts);
+  if (atFull.fits) return applyCandidate(state, atFull, { overflow: false, freezeLabel }, parts);
+
+  const allowLift = state.own !== undefined && !freezeLabel && minTop === undefined;
+  if (allowLift) {
+    const lifted = tryFont(state, { ...base, font: full, lift: true }, parts);
+    if (lifted.fits) return applyCandidate(state, lifted, { overflow: false, freezeLabel }, parts);
   }
 
   const minSize = VENN_METRICS.minTextFontSize * parts.scale;
   const floorFont: FontKey = { ...full, size: minSize };
-  const allowLift = state.own !== undefined && minTop === undefined;
-  const atFloor = tryFont(state, floorFont, allowLift, others, parts, minTop);
-  if (!atFloor.fits) return applyCandidate(state, atFloor, true, parts);
+  const atFloor = tryFont(state, { ...base, font: floorFont, lift: allowLift }, parts);
+  if (!atFloor.fits) return applyCandidate(state, atFloor, { overflow: true, freezeLabel }, parts);
 
   let lo = minSize;
   let hi = full.size;
   let best = atFloor;
   for (let step = 0; step < VENN_METRICS.fontSearchSteps; step++) {
     const mid = (lo + hi) / 2;
-    const trial = tryFont(state, { ...full, size: mid }, allowLift, others, parts, minTop);
+    const trial = tryFont(state, { ...base, font: { ...full, size: mid }, lift: allowLift }, parts);
     if (trial.fits) {
       lo = mid;
       best = trial;
@@ -576,28 +572,14 @@ function fitArea(state: AreaState, parts: TextGridParts, minTop?: number): boole
       hi = mid;
     }
   }
-  return applyCandidate(state, best, false, parts);
+  return applyCandidate(state, best, { overflow: false, freezeLabel }, parts);
 }
 
-/** Commits a chosen `Candidate` onto `state` and updates `parts.labels` if lifted. */
-function applyCandidate(
-  state: AreaState,
-  choice: Candidate,
-  overflow: boolean,
-  parts: TextGridParts
-): boolean {
-  state.grid = choice.grid;
-  state.cols = choice.cols;
-  state.fontSize = choice.fontSize;
-  state.placed = choice.placed;
-  state.lifted = choice.lifted;
-  state.mode = overflow ? 'overflow' : 'fitted';
-  state.index = indexTextGrid(choice.grid, choice.placed);
-  if (state.own) parts.labels.set(state.key, choice.lifted ?? state.own);
-  return overflow;
-}
-
-/** Next y-coordinate below every label and fixed text area currently overlapping `state`. */
+/**
+ * Next y-coordinate strictly below every area label and every `fixed` text area's full bounds
+ * currently overlapping `state`. Jumping past each hit area's full bounds guarantees every fixed
+ * area and label can be hit at most once.
+ */
 function nextClearTop(
   state: AreaState,
   fixed: readonly AreaState[],
@@ -608,8 +590,9 @@ function nextClearTop(
   for (const l of labelsMet(state.placed, labels))
     targetY = Math.max(targetY, l.y + l.height + gap);
   for (const other of fixed) {
-    const bottom = maxCollisionBottom(other.index, state.index);
-    if (bottom !== undefined) targetY = Math.max(targetY, bottom + gap);
+    if (firstAreaOverlap(other.index, state.index) !== undefined) {
+      targetY = Math.max(targetY, other.index.bounds.y + other.index.bounds.height + gap);
+    }
   }
   return targetY;
 }
@@ -655,15 +638,14 @@ function groupTextNodes(
   return groups;
 }
 
-/** Computes v12's inner circle and default text grid for an area at `centre`. */
+/** Computes v12's inner circle and default text grid for an area at `spec.centre`. */
 function v12Geometry(
   area: TextAreaDatum,
   members: readonly Circle[],
-  centre: Point,
-  nodeCount: number,
-  scale: number
+  spec: { readonly centre: Point; readonly nodeCount: number; readonly scale: number }
 ): { inner: Circle; v12Grid: Rect } {
   const m = VENN_METRICS;
+  const { centre, nodeCount, scale } = spec;
   const minCircleRadius = Math.min(...members.map((c) => c.radius));
   const raw = Math.min(
     ...members.map((c) => c.radius - Math.hypot(centre.x - c.x, centre.y - c.y))
@@ -704,11 +686,15 @@ interface InitAreaInput {
 function initialAreaState(input: InitAreaInput, parts: TextGridParts): AreaState {
   const { key, area, nodes, centre, solved, overlapped, allLabels } = input;
   const members = area.sets.map((id) => solved.circles[id]!);
-  const { inner, v12Grid } = v12Geometry(area, members, centre, nodes.length, parts.scale);
-  const v12Cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)));
+  const { inner, v12Grid } = v12Geometry(area, members, {
+    centre,
+    nodeCount: nodes.length,
+    scale: parts.scale,
+  });
+  const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)));
   const region = areaRegion(area.sets, parts.setCircles, overlapped);
   const own = parts.labels.get(key);
-  const v12Nodes = placeNodes(nodes, v12Cols, v12Grid, parts.font, parts);
+  const v12Nodes = placeNodes(nodes, v12Grid, { cols, font: parts.font }, parts);
   const keepV12 =
     own === undefined &&
     labelsMet(v12Nodes, allLabels).length === 0 &&
@@ -721,12 +707,9 @@ function initialAreaState(input: InitAreaInput, parts: TextGridParts): AreaState
     centre,
     inner,
     v12Grid,
-    v12Cols,
     region,
     own,
-    lifted: undefined,
     grid: v12Grid,
-    cols: v12Cols,
     fontSize: parts.font.size,
     placed: v12Nodes,
     index: indexTextGrid(v12Grid, v12Nodes),
@@ -771,44 +754,39 @@ function upgradeCollidingV12(states: readonly AreaState[], parts: TextGridParts)
   }
 }
 
-/** Maximum bottom of any area in `fixed` whose text nodes overlap `state`. */
-function maxFixedBottom(fixed: readonly AreaState[], state: AreaState): number {
-  let maxBottom = -Infinity;
-  for (const earlier of fixed) {
-    const b = maxCollisionBottom(earlier.index, state.index);
-    if (b !== undefined && b > maxBottom) maxBottom = b;
+/**
+ * Refits `state` below any colliding label or earlier `fixed` area with labels frozen. Returns
+ * true when `state` could not fit inside its region even at `minTextFontSize` (`overflow`).
+ */
+function refitClearOfFixed(
+  state: AreaState,
+  fixed: readonly AreaState[],
+  labels: readonly PlacedLabel[],
+  parts: TextGridParts
+): boolean {
+  const limit = fixed.length + labels.length + 2;
+  for (let step = 0; step < limit; step++) {
+    const nextTop = nextClearTop(state, fixed, labels, scaledGap(state.fontSize, parts));
+    if (!Number.isFinite(nextTop)) return false;
+    if (fitArea(state, parts, { minTop: nextTop, freezeLabel: true })) return true;
   }
-  return maxBottom;
+  return true;
 }
 
-/** Pass 2b: verifies non-overflowing areas against labels and earlier fixed areas. */
+/** Pass 2b: verifies non-overflowing areas against frozen labels and earlier fixed areas. */
 function partitionFixedAndOverflowing(
   states: readonly AreaState[],
   parts: TextGridParts
 ): { fixed: AreaState[]; overflowing: AreaState[] } {
   const fixed: AreaState[] = [];
   const overflowing: AreaState[] = [];
-  const currentLabels = allLabelsOf(parts.labels);
+  const labels = allLabelsOf(parts.labels);
   for (const s of states) {
-    if (s.mode === 'overflow') {
+    if (s.mode === 'overflow' || refitClearOfFixed(s, fixed, labels, parts)) {
       overflowing.push(s);
-      continue;
+    } else {
+      fixed.push(s);
     }
-    const metLabel = labelsMet(s.placed, currentLabels).length > 0;
-    const maxBottom = maxFixedBottom(fixed, s);
-    if (metLabel || Number.isFinite(maxBottom)) {
-      const minTop = Number.isFinite(maxBottom)
-        ? maxBottom + scaledGap(s.fontSize, parts)
-        : undefined;
-      const overflowed = fitArea(s, parts, minTop);
-      const stillHits = fixed.some((e) => firstAreaOverlap(e.index, s.index) !== undefined);
-      if (overflowed || stillHits) {
-        s.mode = 'overflow';
-        overflowing.push(s);
-        continue;
-      }
-    }
-    fixed.push(s);
   }
   return { fixed, overflowing };
 }

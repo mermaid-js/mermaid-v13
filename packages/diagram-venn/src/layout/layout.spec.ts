@@ -345,6 +345,45 @@ describe('venn layout: labels and text nodes (D414)', () => {
     expect(overlaps(b!.nodes[0]!.label, ab!.nodes[0]!.label)).toBe(false);
   });
 
+  it('clears a multi-row fixed area completely when an overflowing area is pushed down (#1449, D856)', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => `    text b${i}["Row${i}"]`).join('\n');
+    const longWord = 'Supercalifragilisticexpialidocious'.repeat(2);
+    const { model } = parsedVenn(`venn-beta
+  set A: 10
+  set B: 4
+${rows}
+  union A, B: 4
+    text ab1["${longWord}"]`);
+    const warnings: Warning[] = [];
+    const layout = layoutVenn(model, vennTestContext(theme, {}, warnings));
+    expect(vennLayoutViolations(model, layout)).toEqual([]);
+    const ab = layout.textAreas.find((t) => t.sets.join('+') === 'A+B')!;
+    expect(ab.overflow).toBe(true);
+    expect(ab.fontSize).toBe(10);
+    expect(warnings.map((w) => w.code)).toEqual([VENN_REGION_TOO_SMALL]);
+  });
+
+  it('keeps overflow areas at the minimum font floor and never re-overlaps lifted labels (#1449, D856)', () => {
+    const { model } = parsedVenn(`venn-beta
+  set A: 10
+  set B: 3
+    text b1["One"]
+    text b2["Two"]
+    text b3["Three"]
+    text b4["Four"]
+  union A, B["Overlap"]: 3
+    text ab1["Alpha"]
+    text ab2["Beta"]
+    text ab3["Gamma"]
+    text ab4["Delta"]`);
+    const warnings: Warning[] = [];
+    const layout = layoutVenn(model, vennTestContext(theme, {}, warnings));
+    expect(vennLayoutViolations(model, layout)).toEqual([]);
+    for (const t of layout.textAreas) {
+      if (t.overflow) expect(t.fontSize).toBe(10);
+    }
+  });
+
   it('draws no text node whose area is not drawn', () => {
     const { layout } = laid(`${LAYOUT}/text-in-undrawn-areas`);
     expect(layout.textAreas.map((t) => t.sets.join('+'))).toEqual(['B']);

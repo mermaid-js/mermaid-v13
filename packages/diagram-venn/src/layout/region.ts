@@ -4,6 +4,7 @@
  * circle (`r + strokeWidth / 2`, excluding full containers as `solver/regions.ts` does). Both
  * `text-grid.ts` and `invariants.ts` share `rectInRegion` so layout and invariants never diverge.
  */
+import { nullRecord } from '../model.ts';
 import { getOverlappingCircles } from '../solver/index.ts';
 import type { Circle, Rect, VennCircle } from './types.ts';
 
@@ -49,7 +50,7 @@ export function areaRegion(
 export function overlappingSets(
   setCircles: ReadonlyMap<string, VennCircle>
 ): Record<string, string[]> {
-  const plain: Record<string, Circle> = Object.create(null) as Record<string, Circle>;
+  const plain = nullRecord<Circle>();
   for (const [id, c] of setCircles) plain[id] = c;
   return getOverlappingCircles(plain);
 }
