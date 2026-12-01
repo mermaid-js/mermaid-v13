@@ -101,6 +101,38 @@ describe('a relationship label between neighbouring ranks', () => {
     for (const [id, { before, after }] of gaps)
       expect(Math.abs(before - after), id).toBeLessThan(1);
   });
+
+  // #1318, D820 (amending D682): in a mixed label rank (single-headed relations alongside plain
+  // links), each single-headed label shifts headRoom/2 toward its head-less end while plain links
+  // stay midway.
+  it.each([
+    ['layered', false, ''],
+    ['ELK', true, '  layout: elk'],
+  ] as const)(
+    'shifts each single-headed label and keeps plain links midway in a mixed class rank (%s)',
+    async (_, elk, config) => {
+      const { graph, model } = await laidOut(
+        fixture('class-diagram/baseline/relationships/all-types.mmd', config),
+        elk
+      );
+      const gaps = labelGaps(graph, model);
+      expect(gaps.size).toBe(8);
+      const headRoom = graph.headRoom ?? 0;
+      for (const e of graph.edges) {
+        const gap = gaps.get(e.id);
+        if (!gap) continue;
+        const source = e.heads?.source ?? false;
+        const target = e.heads?.target ?? true;
+        if (source === target) {
+          expect(Math.abs(gap.before - gap.after), e.id).toBeLessThan(1);
+        } else if (source) {
+          expect(Math.abs(gap.before - headRoom - gap.after), e.id).toBeLessThan(1);
+        } else {
+          expect(Math.abs(gap.before - (gap.after - headRoom)), e.id).toBeLessThan(1);
+        }
+      }
+    }
+  );
 });
 
 describe('the arrowhead ends a diagram gives the layered engine', () => {

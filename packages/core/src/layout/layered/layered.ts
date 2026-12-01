@@ -1,7 +1,8 @@
 // Changes from the reference implementation: `const enum`s are `as const` objects, and index reads
 // carry `!` for noUncheckedIndexedAccess. `NODE_INPUTS`/`EDGE_INPUTS`/`layoutInputs` are new.
 // Length constants come from `opt.metrics` (D77), and `opt.grid` puts the layout on a grid (D140).
-// `LEdge.heads` is new, and the label rank's `headRoom` shift skips the grid, not `tracks` (D682).
+// `LEdge.heads` is new; the label `headRoom` shift skips the grid, not `tracks` (D682), and shifts
+// each single-headed label on its own edge in mixed ranks (D820).
 // The algorithm is otherwise unchanged.
 // cspell:ignore lnode lnodes indeg topo cand maxs Köpf
 //
@@ -96,10 +97,11 @@ export interface LayeredOptions {
   // The caller sets the ends of the edges on one side of a node apart itself, so two edges
   // between the same two nodes need no bend to keep them from being drawn as one.
   apart?: boolean;
-  // The room that the marker at the head of an edge takes. A rank of labels whose edges all have
-  // a head at the same one end (`LEdge.heads`) sits half of this nearer their other ends, so that
-  // each label is midway along the line that shows, and the curves either side of it have the
-  // same room to turn in (D682). Not on the grid, whose gaps are whole cells.
+  // The room that the marker at the head of an edge takes. Each label in a between-rank whose
+  // edge has a head at one end (`LEdge.heads`) sits half of this nearer its other end, so that
+  // the label is midway along the line that shows (D682, D820). Uniform ranks shift the whole
+  // rank so the curves either side have the same room to turn in; mixed ranks shift each
+  // single-headed edge's label on its own. Not on the grid, whose gaps are whole cells.
   headRoom?: number;
   // Keep each group contiguous within ranks. `of` maps nodes to groups; `parent` maps groups
   // to parents. Both use -1 for none.
@@ -892,12 +894,26 @@ function layOut(nodes: LNode[], edges: LEdge[], opt: LayeredOptions): LayeredRes
     else node.y = (bandTop[r]! + bandBottom[r]!) / 2;
   }
 
+  const labelBand: LabelBand = {
+    RANK,
+    heads,
+    between,
+    gapUnder,
+    trackCount,
+    bandTop,
+    bandBottom,
+    inset,
+    margin,
+    headRoom: hooks ? 0 : (opt.headRoom ?? 0),
+  };
   for (let ei = 0; ei < m; ei++) {
     const e = edges[ei]!;
     const first = nodes[e.reversed ? e.head : e.tail]!;
     const last = nodes[e.reversed ? e.tail : e.head]!;
     const pts: number[] = [first.x + (e.reversed ? e.headDx : e.tailDx), first.y + first.h / 2];
     const d0 = firstDummy[ei]!;
+    const ln = labelNode[ei]!;
+    const labelShift = mixedLabelShift(e, ln, labelBand);
     if (pieces && pieceStart[ei + 1]! > pieceStart[ei]!) {
       for (let k = pieceStart[ei]!; k < pieceStart[ei + 1]!; k++) {
         if (pieces.track[k]! >= 0 && (opt.tracks || pieces.wide[k]! === 1)) {
@@ -910,18 +926,12 @@ function layOut(nodes: LNode[], edges: LEdge[], opt: LayeredOptions): LayeredRes
         }
         const d = pieces.lower[k]!;
         if (d < 0) continue;
-        pts.push(xs[d]! - minX, bandTop[RANK[d]!]! + inset(d));
-        if (bandBottom[RANK[d]!]! > bandTop[RANK[d]!]!)
-          pts.push(xs[d]! - minX, bandBottom[RANK[d]!]! - inset(d));
+        pushBand(pts, xs[d]! - minX, d, ln, labelShift, labelBand);
       }
     } else if (d0 >= 0) {
       for (let d = d0, end = d0 + span[ei]! - 1; d < end; d++) {
         if (onLine[d]!) continue;
-        const x = xs[d]! - minX;
-        const top = bandTop[RANK[d]!]!;
-        const bottom = bandBottom[RANK[d]!]!;
-        pts.push(x, top + inset(d));
-        if (bottom > top) pts.push(x, bottom - inset(d));
+        pushBand(pts, xs[d]! - minX, d, ln, labelShift, labelBand);
       }
     }
     pts.push(last.x + (e.reversed ? e.tailDx : e.headDx), last.y - last.h / 2);
@@ -936,14 +946,12 @@ function layOut(nodes: LNode[], edges: LEdge[], opt: LayeredOptions): LayeredRes
       }
     }
     e.points = pts;
-    const ln = labelNode[ei]!;
     if (ln >= 0) {
+      const r = RANK[ln]!;
       e.labelX = (labelAt ? labelAt[ln]! : xs[ln]!) - minX;
-      e.labelY = (bandTop[RANK[ln]!]! + bandBottom[RANK[ln]!]!) / 2;
-      if (hooks) {
-        const top = bandTop[RANK[ln]!]!;
-        e.labelY = top + hooks.floor((bandBottom[RANK[ln]!]! - top - e.labelH) / 2) + e.labelH / 2;
-      }
+      e.labelY = hooks
+        ? bandTop[r]! + hooks.floor((bandBottom[r]! - bandTop[r]! - e.labelH) / 2) + e.labelH / 2
+        : (bandTop[r]! + bandBottom[r]!) / 2 + labelShift;
     } else if (e.labelW > 0) {
       e.labelX = (pts[0]! + pts[pts.length - 2]!) / 2;
       e.labelY = (pts[1]! + pts[pts.length - 1]!) / 2;
@@ -951,6 +959,52 @@ function layOut(nodes: LNode[], edges: LEdge[], opt: LayeredOptions): LayeredRes
   }
 
   return { width: maxX - minX, height };
+}
+
+interface LabelBand {
+  RANK: Int32Array;
+  heads: Uint8Array;
+  between: Uint8Array;
+  gapUnder: Float64Array;
+  trackCount: Int32Array;
+  bandTop: Float64Array;
+  bandBottom: Float64Array;
+  inset: (d: number) => number;
+  margin: number;
+  headRoom: number;
+}
+
+// Per-edge label shift in a mixed between-rank (D820, amending D682): half `headRoom` toward the
+// head-less end, capped at half the gap it moves into (and clear of any tracks there). Uniform
+// ranks already shifted `gapUnder`; grid output (`headRoom === 0`) does not shift.
+function mixedLabelShift(e: LEdge, ln: number, b: LabelBand): number {
+  if (ln < 0 || b.headRoom <= 0) return 0;
+  const r = b.RANK[ln]!;
+  if (!b.between[r]! || b.heads[r]! !== 3 || (e.heads !== 1 && e.heads !== 2)) return 0;
+  const up = (e.heads === 2) === e.reversed;
+  const g = up ? r - 1 : r;
+  const half = b.gapUnder[g]! / 2;
+  const room = b.trackCount[g]! > 0 ? Math.min(half, b.margin) : half;
+  const shift = Math.min(b.headRoom / 2, room);
+  return up ? -shift : shift;
+}
+
+// Appends the route point(s) through dummy `d`, shifting its label dummy by `labelShift` (D820).
+function pushBand(
+  pts: number[],
+  x: number,
+  d: number,
+  ln: number,
+  labelShift: number,
+  b: LabelBand
+): void {
+  const r = b.RANK[d]!;
+  const dy = d === ln ? labelShift : 0;
+  const top = b.bandTop[r]! + dy;
+  const bottom = b.bandBottom[r]! + dy;
+  const ins = b.inset(d);
+  pts.push(x, top + ins);
+  if (bottom > top) pts.push(x, bottom - ins);
 }
 
 // Writes the offsets the ends settled on back to the edges that run through segments.

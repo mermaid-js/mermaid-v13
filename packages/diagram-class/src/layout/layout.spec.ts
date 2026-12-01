@@ -429,4 +429,50 @@ note "floating"`);
       ['TB', 50, 50, 8]
     );
   });
+
+  // #1318, D820 (amending D682): in a label rank mixing single-headed relations with plain links
+  // or double-headed relations, each single-headed label shifts headRoom/2 (3.5 px) toward its
+  // head-less end while head-less and double-headed labels stay midway.
+  const MIXED_RELATIONS = `
+classA --|> classB : Inheritance
+classC --* classD : Composition
+classE --o classF : Aggregation
+classG --> classH : Association
+classI -- classJ : Link(Solid)
+classK ..> classL : Dependency
+classM ..|> classN : Realization
+classO .. classP : Link(Dashed)
+classQ <--> classR : TwoWay`;
+
+  it.each(['TB', 'BT', 'LR', 'RL'] as const)(
+    '%s: shifts each single-headed label in a mixed rank by headRoom/2 and keeps -- / .. / <--> midway (D820, #1318)',
+    async (dir) => {
+      const out = await lay(`classDiagram\ndirection ${dir}${MIXED_RELATIONS}`);
+      const axis = dir === 'LR' || dir === 'RL' ? 'x' : 'y';
+      const dim = axis === 'x' ? 'width' : 'height';
+      const headRoom = pxProfile.builder.headRoom; // 7 px (3.5 px shift)
+
+      for (const e of out.class!.edges) {
+        const ge = out.class!.graph.edges.find((x) => x.id === e.layoutId)!;
+        const placed = out.edges.get(e.layoutId)!;
+        const half = ge.label![dim] / 2;
+        const s = placed.points[0]![axis];
+        const t = placed.points.at(-1)![axis];
+        const c = placed.label![axis];
+        const sign = Math.sign(t - s);
+        const before = sign * (c - s) - half;
+        const after = sign * (t - c) - half;
+        const startHead = e.startMarker !== 'none';
+        const endHead = e.endMarker !== 'none';
+
+        if (startHead === endHead) {
+          expect(after - before, `${dir} ${e.source}..${e.target}`).toBeCloseTo(0, 5);
+        } else if (endHead) {
+          expect(after - before, `${dir} ${e.source}->${e.target}`).toBeCloseTo(headRoom, 5);
+        } else {
+          expect(before - after, `${dir} ${e.source}<-${e.target}`).toBeCloseTo(headRoom, 5);
+        }
+      }
+    }
+  );
 });
