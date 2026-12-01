@@ -115,7 +115,7 @@ describe('structure (spec #429 Renderer)', () => {
     expect(svg.indexOf('venn-text-nodes')).toBeGreaterThan(svg.lastIndexOf('venn-area'));
   });
 
-  it('emits each text area’s shrunk font-size on its g.venn-text-area (D856)', async () => {
+  it('emits each text area’s shrunk font-size on its g.venn-text-area (D857)', async () => {
     const { svg, layout } = await render(
       'nightly-check/13-should-render-a-complex-venn-with-labels-text-nodes-and-styles'
     );

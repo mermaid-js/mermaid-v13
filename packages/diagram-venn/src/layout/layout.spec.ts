@@ -191,7 +191,7 @@ describe('venn layout: labels and text nodes (D414)', () => {
       ['A+B', ['ab']],
     ]);
     const [a, ab] = layout.textAreas;
-    // Three nodes stay inside A \ B (outside B's circle, D856) under the set's label "A".
+    // Three nodes stay inside A \ B (outside B's circle, D857) under the set's label "A".
     const long = a!.nodes[1]!;
     expect(long.box.width).toBeCloseTo(long.cell.width * 0.9, 9);
     expect(long.label.text.lines.length).toBeGreaterThan(1);
@@ -250,8 +250,8 @@ describe('venn layout: labels and text nodes (D414)', () => {
     expect(carrot.label.y).toBeGreaterThanOrEqual(vegetables.y + vegetables.height + 5);
   });
 
-  it("keeps a grid in its set when a neighbour's label sits near an empty corner (D750, D856)", () => {
-    // Under D856 the grid stays inside A \ (B ∪ C), so it stays below "Alpha" inside A without
+  it("keeps a grid in its set when a neighbour's label sits near an empty corner (D750, D857)", () => {
+    // Under D857 the grid stays inside A \ (B ∪ C), so it stays below "Alpha" inside A without
     // even entering A ∩ C ("Mid").
     const { layout } = laid(`${LAYOUT}/text-grid-corner-near-label`);
     const [t] = layout.textAreas;
@@ -262,7 +262,7 @@ describe('venn layout: labels and text nodes (D414)', () => {
     for (const n of t!.nodes) expect(overlaps(n.label, mid), n.id).toBe(false);
   });
 
-  it('lifts a cramped lens label and keeps thin-region text nodes inside their outline (#1449, D856)', () => {
+  it('lifts a cramped lens label and keeps thin-region text nodes inside their outline (#1449, D857)', () => {
     for (const path of [
       'nightly-check/highlighting/labels-sizes-and-numbers',
       'baseline/themes/default',
@@ -292,7 +292,7 @@ describe('venn layout: labels and text nodes (D414)', () => {
     expect(lensArea.label!.y + lensArea.label!.height / 2).toBeLessThan(lensArea.centre!.y);
   });
 
-  it('shrinks text nodes per-area within [20s, 40s] while keeping spacious areas at 40s (#1449, D856)', () => {
+  it('shrinks text nodes per-area within [20s, 40s] while keeping spacious areas at 40s (#1449, D857)', () => {
     const { model, config } = fixture(
       'nightly-check/13-should-render-a-complex-venn-with-labels-text-nodes-and-styles'
     );
@@ -308,7 +308,7 @@ describe('venn layout: labels and text nodes (D414)', () => {
     expect(byName.get('Backend+DevOps+Frontend')!.fontSize).toBeGreaterThanOrEqual(10);
   });
 
-  it('clamps at 20s, keeps words intact, stays clear of labels/nodes and emits one VENN_REGION_TOO_SMALL (#1449, D856)', () => {
+  it('clamps at 20s, keeps words intact, stays clear of labels/nodes and emits one VENN_REGION_TOO_SMALL (#1449, D857)', () => {
     const { model } = parsedVenn(`venn-beta
   set A: 20
   set B: 20
@@ -331,7 +331,7 @@ describe('venn layout: labels and text nodes (D414)', () => {
     }
   });
 
-  it('keeps text nodes apart even when one set is fully contained inside another (#1449, D856)', () => {
+  it('keeps text nodes apart even when one set is fully contained inside another (#1449, D857)', () => {
     const { model } = parsedVenn(`venn-beta
   set A: 10
   set B: 2
@@ -345,7 +345,7 @@ describe('venn layout: labels and text nodes (D414)', () => {
     expect(overlaps(b!.nodes[0]!.label, ab!.nodes[0]!.label)).toBe(false);
   });
 
-  it('clears a multi-row fixed area completely when an overflowing area is pushed down (#1449, D856)', () => {
+  it('clears a multi-row fixed area completely when an overflowing area is pushed down (#1449, D857)', () => {
     const rows = Array.from({ length: 12 }, (_, i) => `    text b${i}["Row${i}"]`).join('\n');
     const longWord = 'Supercalifragilisticexpialidocious'.repeat(2);
     const { model } = parsedVenn(`venn-beta
@@ -363,7 +363,7 @@ ${rows}
     expect(warnings.map((w) => w.code)).toEqual([VENN_REGION_TOO_SMALL]);
   });
 
-  it('keeps overflow areas at the minimum font floor and never re-overlaps lifted labels (#1449, D856)', () => {
+  it('keeps overflow areas at the minimum font floor and never re-overlaps lifted labels (#1449, D857)', () => {
     const { model } = parsedVenn(`venn-beta
   set A: 10
   set B: 3
@@ -481,7 +481,7 @@ describe('venn layout invariants', () => {
     expect(broken({ textAreas: [{ ...t!, nodes: [onLabel, ...t!.nodes.slice(1)] }] })).toEqual(
       expect.arrayContaining([expect.stringContaining('text node a1 meets the label of A')])
     );
-    // Two text nodes of different areas overlapping (#1449, D856).
+    // Two text nodes of different areas overlapping (#1449, D857).
     const { model: gridModel } = fixture(`${LAYOUT}/text-grid`);
     const { layout: gridLayout } = laid(`${LAYOUT}/text-grid`);
     const [ga, gab] = gridLayout.textAreas;

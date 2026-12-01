@@ -56,7 +56,7 @@ e2e/diagrams/venn/nightly-check/layout/text-grid-corner-near-label.mmd 1 9f76ccd
 e2e/diagrams/venn/nightly-check/layout/text-grid-labelled.mmd 1 154bbb37425bc18b
 e2e/diagrams/venn/nightly-check/layout/text-grid.mmd 1 93e02b841a692391
 e2e/diagrams/venn/nightly-check/layout/text-in-undrawn-areas.mmd 1 712a72b8bba3bd2a
-e2e/diagrams/venn/nightly-check/layout/text-nodes-neighbouring-overlaps.mmd 1 20db6bb6add2c61c
+e2e/diagrams/venn/nightly-check/layout/text-nodes-neighbouring-overlaps.mmd 1 2d0294f471d17b89
 e2e/diagrams/venn/nightly-check/layout/tiny-sizes.mmd 1 ea78eb86f58d3e0d
 e2e/diagrams/venn/nightly-check/layout/too-large-size.mmd 1 81a285c5503caeab
 e2e/diagrams/venn/nightly-check/long-labels.mmd 1 cc599c17fe07ac70

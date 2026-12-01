@@ -1,5 +1,5 @@
 /**
- * Exact stroke-adjusted region geometry for venn text layout and invariants (D856): a region's
+ * Exact stroke-adjusted region geometry for venn text layout and invariants (D857): a region's
  * interior is inside every member circle (`r - strokeWidth / 2`) and outside every non-member
  * circle (`r + strokeWidth / 2`, excluding full containers as `solver/regions.ts` does). Both
  * `text-grid.ts` and `invariants.ts` share `rectInRegion` so layout and invariants never diverge.

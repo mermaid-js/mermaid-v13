@@ -20,6 +20,6 @@ export const VENN_EMPTY = 'VENN_EMPTY';
 export const VENN_ZERO_SET = 'VENN_ZERO_SET';
 /**
  * Warning (the layout's): areas whose text nodes could not fit inside their outline even at the
- * smallest font size (D856).
+ * smallest font size (D857).
  */
 export const VENN_REGION_TOO_SMALL = 'VENN_REGION_TOO_SMALL';

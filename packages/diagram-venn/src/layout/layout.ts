@@ -141,8 +141,8 @@ export function layoutVenn(model: VennModel, ctx: VennLayoutContext): VennLayout
   const circleStroke = m.circleStroke * scale;
   const setCircles = setCirclesOf(drawn, solved, styles, circleStroke);
 
-  // Text nodes (v12 `renderTextNodes`, D750, D856), on the areas drawn, keyed as v12 (the last
-  // copy). Laid out before `areasOf` so a cramped area may lift its own label upward (D856).
+  // Text nodes (v12 `renderTextNodes`, D750, D857), on the areas drawn, keyed as v12 (the last
+  // copy). Laid out before `areasOf` so a cramped area may lift its own label upward (D857).
   const byKey = new Map<string, TextAreaDatum>();
   for (const d of drawn) byKey.set(idsKey(d.sets), d);
   const gridParts: TextGridParts = {

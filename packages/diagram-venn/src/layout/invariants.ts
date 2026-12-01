@@ -9,10 +9,10 @@
  * - circles are inside the chart's box, `width × (height − titleHeight)`;
  * - text: each text node's cell is inside its area's grid and cells within an area do not
  *   overlap; every text node's label lies inside its area's exact stroke-adjusted region unless
- *   the area is flagged `overflow` (warned via `VENN_REGION_TOO_SMALL`, D856);
+ *   the area is flagged `overflow` (warned via `VENN_REGION_TOO_SMALL`, D857);
  * - the labels of different areas do not overlap (a repeated area's copies share one place);
  * - no text node's label meets a set or overlap label, its own area's or a neighbour's (D750);
- * - no two text nodes' labels of different areas overlap (D856);
+ * - no two text nodes' labels of different areas overlap (D857);
  * - everything drawn is inside `bounds`.
  */
 import { idsKey, setIdOf, type VennModel } from '../model.ts';
@@ -95,7 +95,7 @@ function circlesProportional(
 
 /**
  * Each text node's cell in its grid, cells in an area apart, and each non-overflowing area's
- * node labels inside its exact stroke-adjusted region (D856).
+ * node labels inside its exact stroke-adjusted region (D857).
  */
 function textInRegions(layout: VennLayout, eps: number, out: string[]): void {
   const setCircles = new Map<string, VennCircle>();
@@ -124,7 +124,7 @@ function textInRegions(layout: VennLayout, eps: number, out: string[]): void {
   }
 }
 
-/** No two text nodes' labels of different areas overlap (D856). */
+/** No two text nodes' labels of different areas overlap (D857). */
 function textNodesApart(layout: VennLayout, eps: number, out: string[]): void {
   const indexed: { name: string; index: GridIndex }[] = layout.textAreas.map((t) => ({
     name: t.sets.join(' ∩ '),

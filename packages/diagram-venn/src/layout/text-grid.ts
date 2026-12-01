@@ -1,5 +1,5 @@
 /**
- * Venn text-area layout (D750, D856): places each area's text nodes inside its exact
+ * Venn text-area layout (D750, D857): places each area's text nodes inside its exact
  * stroke-adjusted region, lifting a cramped area's own label upward before shrinking the area's
  * text-node font size down toward `minTextFontSize`. An unlabelled area keeps v12's grid when
  * its nodes clear all labels, other areas' text nodes, and its exact region. Any area whose
@@ -53,7 +53,7 @@ export interface TextAreaDatum {
 /** Inputs shared across all text areas. */
 export interface TextGridParts {
   readonly scale: number;
-  /** Mutable map of placed area labels: a cramped area may lift its own label upward (D856). */
+  /** Mutable map of placed area labels: a cramped area may lift its own label upward (D857). */
   readonly labels: Map<string, PlacedLabel | undefined>;
   readonly setCircles: ReadonlyMap<string, VennCircle>;
   readonly font: FontKey;
@@ -259,7 +259,7 @@ function labelsMet(
   return labels.filter((l) => placed.some((n) => overlaps(n.label, l)));
 }
 
-/** Scaled label-to-text gap proportional to `fontSize / fullFontSize` (D856). */
+/** Scaled label-to-text gap proportional to `fontSize / fullFontSize` (D857). */
 function scaledGap(fontSize: number, parts: TextGridParts): number {
   const ratio = parts.font.size > 0 ? fontSize / parts.font.size : 1;
   return VENN_METRICS.labelTextGap * parts.scale * ratio;

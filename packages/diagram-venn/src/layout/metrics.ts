@@ -23,9 +23,9 @@ export interface VennMetrics {
   readonly labelFontSize: number;
   /** Text nodes: `40s`. */
   readonly textFontSize: number;
-  /** Smallest font size a tight area's text nodes shrink to: `20s` (50% of `textFontSize`, D856). */
+  /** Smallest font size a tight area's text nodes shrink to: `20s` (50% of `textFontSize`, D857). */
   readonly minTextFontSize: number;
-  /** Steps of the halving search for the largest fitting text-node font size (D856). */
+  /** Steps of the halving search for the largest fitting text-node font size (D857). */
   readonly fontSearchSteps: number;
   /** A circle's stroke when no style sets one: `5s`. */
   readonly circleStroke: number;
