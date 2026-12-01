@@ -2,9 +2,6 @@
   "packages/conformance/src/agentflow/layout-rules.spec.ts": {
     "spreads the ends on a slanted input and a lined document apart (#674)": "skipIf(engine !== 'layered'): ELK places its own ports (two of Input's ends are 1.3 px apart there); pins layered port spreading"
   },
-  "packages/conformance/src/c4beta/layout.spec.ts": {
-    "TB: a long title is not crossed either": "#675"
-  },
   "packages/conformance/src/cli/harvest-v12.spec.ts": {
     "harvest-v12": "D212: skipIf(!hasV12History()) — needs v12 git history (fa796a943); shallow clones lack it"
   },
