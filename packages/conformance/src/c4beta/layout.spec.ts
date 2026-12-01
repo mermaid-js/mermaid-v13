@@ -260,16 +260,6 @@ const TITLED = titled('Payments platform');
 /** A title wider than the stretch between the two relations that enter the frame under it. */
 const TITLED_LONG = titled('Payments platform with a rather long title');
 
-/**
- * Expected failure: in TB, two relations enter `payments` at 179 and 337 px, and its long title
- * (about 300 px) fits between neither them nor the frame's sides, so the header cannot slide
- * clear. The other directions enter by a side of the frame and are clean.
- */
-const KNOWN_TITLE_CROSSINGS = [
-  'p -> api crosses the title of payments',
-  'audit -> db crosses the title of payments',
-];
-
 describe('where the layered engine did badly on C4 in v12', () => {
   it.each(DIRECTIONS)(
     'a context diagram of five relations, one long: no label hides behind a node (%s)',
@@ -314,17 +304,8 @@ describe('where the layered engine did badly on C4 in v12', () => {
     expect(Math.abs(header.x + header.width / 2 - middle)).toBeGreaterThan(1);
   });
 
-  it.each(['BT', 'LR', 'RL'] as const)('a long title is not crossed (%s)', (d) => {
+  it.each(DIRECTIONS)('a long title is not crossed (%s)', (d) => {
     expect(titleViolations(laidOut(TITLED_LONG, d).run.scene)).toEqual([]);
-  });
-
-  it('TB: a title too wide to slide clear is crossed by the relations pinned above', () => {
-    expect(titleViolations(laidOut(TITLED_LONG, 'TB').run.scene)).toEqual(KNOWN_TITLE_CROSSINGS);
-  });
-
-  // Expected failure (see KNOWN_TITLE_CROSSINGS): the wanted behaviour, flipped when it holds.
-  it.fails('TB: a long title is not crossed either', () => {
-    expect(titleViolations(laidOut(TITLED_LONG, 'TB').run.scene)).toEqual([]);
   });
 });
 
