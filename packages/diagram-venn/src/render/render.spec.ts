@@ -115,6 +115,19 @@ describe('structure (spec #429 Renderer)', () => {
     expect(svg.indexOf('venn-text-nodes')).toBeGreaterThan(svg.lastIndexOf('venn-area'));
   });
 
+  it('emits each text area’s shrunk font-size on its g.venn-text-area (D856)', async () => {
+    const { svg, layout } = await render(
+      'nightly-check/13-should-render-a-complex-venn-with-labels-text-nodes-and-styles'
+    );
+    const groups = byClass(svg, 'g', 'venn-text-area');
+    expect(groups).toHaveLength(layout.textAreas.length);
+    groups.forEach((g, i) =>
+      expect(Number(g['font-size'])).toBeCloseTo(layout.textAreas[i]!.fontSize, 2)
+    );
+    expect(groups.some((g) => Number(g['font-size']) < 20)).toBe(true);
+    expect(groups.some((g) => Number(g['font-size']) === 20)).toBe(true);
+  });
+
   it('draws nothing for an overlap the solver could not place (venn.js disjoint)', async () => {
     const { svg, layout } = await render('nightly-check/layout/disjoint-overlap');
     const off = layout.areas.filter((a) => !a.path);

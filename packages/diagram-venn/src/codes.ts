@@ -18,3 +18,8 @@ export const VENN_INVALID_SIZE = 'VENN_INVALID_SIZE';
 export const VENN_EMPTY = 'VENN_EMPTY';
 /** Warning (the layout's): sets written with size 0, which are not drawn, nor their overlaps. */
 export const VENN_ZERO_SET = 'VENN_ZERO_SET';
+/**
+ * Warning (the layout's): areas whose text nodes could not fit inside their outline even at the
+ * smallest font size (D856).
+ */
+export const VENN_REGION_TOO_SMALL = 'VENN_REGION_TOO_SMALL';

@@ -1,0 +1,20 @@
+---
+description: >-
+  Neighbouring unlabelled overlaps with wide text nodes that would collide under v12's grids:
+  each area stays inside its exact region and never meets another area's text nodes (#1449, D856).
+---
+venn-beta
+  set A: 10
+  set B: 10
+  set C: 10
+  union A, B: 3
+    text ab1["AlphaBeta"]
+    text ab2["SharedAB"]
+  union B, C: 3
+    text bc1["BetaGamma"]
+    text bc2["SharedBC"]
+  union A, C: 3
+    text ac1["AlphaGamma"]
+    text ac2["SharedAC"]
+  union A, B, C: 1
+    text abc["CenterCore"]

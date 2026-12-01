@@ -113,7 +113,7 @@ export function computeTextCentre(
 }
 
 /** For each set id, the ids of the circles that hold its circle whole. */
-function getOverlappingCircles(
+export function getOverlappingCircles(
   circles: Readonly<Record<string, Circle>>
 ): Record<string, string[]> {
   const ret = nullRecord<string[]>();

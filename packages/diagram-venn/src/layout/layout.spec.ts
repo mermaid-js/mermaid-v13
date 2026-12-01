@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Warning } from '@mermaid-js/core';
 import type { Theme } from '@mermaid-js/core/theme';
-import { VENN_ZERO_SET } from '../codes.ts';
-import { vennTestContext, vennTestTheme } from '../test-context.ts';
+import { VENN_REGION_TOO_SMALL, VENN_ZERO_SET } from '../codes.ts';
+import { parsedVenn, vennTestContext, vennTestTheme } from '../test-context.ts';
 import { vennLayoutViolations } from './invariants.ts';
 import { layoutVenn } from './layout.ts';
 import { fixture, gridMeasurer } from './mmd.fixtures.ts';
 import { overlaps } from './geometry.ts';
+import { areaRegion, overlappingSets, rectInRegion } from './region.ts';
 import type {
   PlacedLabel,
   VennAreaLayout,
@@ -190,14 +191,12 @@ describe('venn layout: labels and text nodes (D414)', () => {
       ['A+B', ['ab']],
     ]);
     const [a, ab] = layout.textAreas;
-    // Three nodes: two columns, two rows, under the set's label "A" (D750).
-    expect(a!.nodes[0]!.cell.width).toBeCloseTo(a!.grid.width / 2, 9);
-    expect(a!.nodes[2]!.cell.y).toBeCloseTo(a!.grid.y + a!.grid.height / 2, 9);
+    // Three nodes stay inside A \ B (outside B's circle, D856) under the set's label "A".
     const long = a!.nodes[1]!;
     expect(long.box.width).toBeCloseTo(long.cell.width * 0.9, 9);
     expect(long.label.text.lines.length).toBeGreaterThan(1);
     for (const w of long.label.text.widths) expect(w).toBeLessThanOrEqual(long.box.width);
-    // The overlap has no label and its node meets none: v12's grid, moved down 30s for one node.
+    // The overlap has no label and its node clears labels, other nodes and its outline: v12's grid.
     expect(ab!.grid.width).toBeCloseTo(ab!.inner.radius * 1.9, 9);
     expect(ab!.grid.y).toBeCloseTo(ab!.inner.y - ab!.grid.height / 2 + 15, 9);
     expect(layout.fonts.text.size).toBe(20);
@@ -251,17 +250,99 @@ describe('venn layout: labels and text nodes (D414)', () => {
     expect(carrot.label.y).toBeGreaterThanOrEqual(vegetables.y + vegetables.height + 5);
   });
 
-  it("keeps a grid in its set when only an empty cell would meet a neighbour's label (D750)", () => {
-    // Three nodes in two columns leave the fourth cell empty; it lies on "Mid", which no node
-    // meets. Testing the whole grid there pushed it below its inner circle, out of the set.
+  it("keeps a grid in its set when a neighbour's label sits near an empty corner (D750, D856)", () => {
+    // Under D856 the grid stays inside A \ (B ∪ C), so it stays below "Alpha" inside A without
+    // even entering A ∩ C ("Mid").
     const { layout } = laid(`${LAYOUT}/text-grid-corner-near-label`);
     const [t] = layout.textAreas;
     const label = labelOf(layout, t!.sets);
     expect(t!.grid.y).toBeCloseTo(label.y + label.height + 5, 9);
     expect(t!.grid.y).toBeLessThan(t!.inner.y + t!.inner.radius);
     const mid = labelOf(layout, ['A', 'C']);
-    expect(overlaps(t!.grid, mid)).toBe(true);
-    for (const n of t!.nodes) expect(overlaps(n.box, mid), n.id).toBe(false);
+    for (const n of t!.nodes) expect(overlaps(n.label, mid), n.id).toBe(false);
+  });
+
+  it('lifts a cramped lens label and keeps thin-region text nodes inside their outline (#1449, D856)', () => {
+    for (const path of [
+      'nightly-check/highlighting/labels-sizes-and-numbers',
+      'baseline/themes/default',
+      `${LAYOUT}/text-nodes-neighbouring-overlaps`,
+    ]) {
+      const { model, config } = fixture(path);
+      const warnings: Warning[] = [];
+      const layout = layoutVenn(model, vennTestContext(theme, config, warnings));
+      expect(vennLayoutViolations(model, layout)).toEqual([]);
+      expect(warnings).toEqual([]);
+      const circles = new Map(
+        layout.areas
+          .filter((a): a is VennSetLayout => a.kind === 'set')
+          .map((a) => [a.sets[0]!, a.circle] as const)
+      );
+      const overlapped = overlappingSets(circles);
+      for (const t of layout.textAreas) {
+        expect(t.overflow).toBeUndefined();
+        const region = areaRegion(t.sets, circles, overlapped);
+        for (const n of t.nodes) expect(rectInRegion(n.label, region, 1e-6), n.id).toBe(true);
+      }
+    }
+    // Red lens in labels-sizes-and-numbers: "Both" lifts above centre so "In both" fits inside.
+    const { model, config } = fixture('nightly-check/highlighting/labels-sizes-and-numbers');
+    const layout = layoutVenn(model, vennTestContext(theme, config));
+    const lensArea = layout.areas.find((a) => a.sets.join('+') === 'A+B')!;
+    expect(lensArea.label!.y + lensArea.label!.height / 2).toBeLessThan(lensArea.centre!.y);
+  });
+
+  it('shrinks text nodes per-area within [20s, 40s] while keeping spacious areas at 40s (#1449, D856)', () => {
+    const { model, config } = fixture(
+      'nightly-check/13-should-render-a-complex-venn-with-labels-text-nodes-and-styles'
+    );
+    const warnings: Warning[] = [];
+    const layout = layoutVenn(model, vennTestContext(theme, config, warnings));
+    expect(vennLayoutViolations(model, layout)).toEqual([]);
+    expect(warnings).toEqual([]);
+    const byName = new Map(layout.textAreas.map((t) => [t.sets.join('+'), t]));
+    expect(byName.get('Frontend')!.fontSize).toBe(20);
+    expect(byName.get('Backend+Frontend')!.fontSize).toBeLessThan(20);
+    expect(byName.get('Backend+Frontend')!.fontSize).toBeGreaterThanOrEqual(10);
+    expect(byName.get('Backend+DevOps+Frontend')!.fontSize).toBeLessThan(20);
+    expect(byName.get('Backend+DevOps+Frontend')!.fontSize).toBeGreaterThanOrEqual(10);
+  });
+
+  it('clamps at 20s, keeps words intact, stays clear of labels/nodes and emits one VENN_REGION_TOO_SMALL (#1449, D856)', () => {
+    const { model } = parsedVenn(`venn-beta
+  set A: 20
+  set B: 20
+  set C: 20
+  union A, B: 0.1
+    text ab["Supercalifragilisticexpialidocious"]
+  union B, C: 0.1
+    text bc["AnotherVeryLongUnbreakableWord"]`);
+    const warnings: Warning[] = [];
+    const layout = layoutVenn(model, vennTestContext(theme, {}, warnings));
+    expect(vennLayoutViolations(model, layout)).toEqual([]);
+    expect(warnings.map((w) => w.code)).toEqual([VENN_REGION_TOO_SMALL]);
+    expect(warnings[0]!.message).toContain('A ∩ B');
+    expect(warnings[0]!.message).toContain('B ∩ C');
+    for (const t of layout.textAreas) {
+      expect(t.fontSize).toBe(10);
+      expect(t.overflow).toBe(true);
+      // keepWords: true — long unbreakable word stays on one line.
+      expect(t.nodes[0]!.label.text.lines).toHaveLength(1);
+    }
+  });
+
+  it('keeps text nodes apart even when one set is fully contained inside another (#1449, D856)', () => {
+    const { model } = parsedVenn(`venn-beta
+  set A: 10
+  set B: 2
+    text b1["InnerB"]
+  union A, B: 2
+    text ab1["InnerAB"]`);
+    const warnings: Warning[] = [];
+    const layout = layoutVenn(model, vennTestContext(theme, {}, warnings));
+    expect(vennLayoutViolations(model, layout)).toEqual([]);
+    const [b, ab] = layout.textAreas;
+    expect(overlaps(b!.nodes[0]!.label, ab!.nodes[0]!.label)).toBe(false);
   });
 
   it('draws no text node whose area is not drawn', () => {
@@ -343,19 +424,35 @@ describe('venn layout invariants', () => {
     );
     const [t] = base.textAreas;
     const n = t!.nodes[0]!;
-    const far = { ...n, cell: { ...n.cell, x: n.cell.x - 1000 } };
-    expect(broken({ textAreas: [{ ...t!, nodes: [far, ...t!.nodes.slice(1)] }] })).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('past its radius'),
-        expect.stringContaining('outside the grid'),
-      ])
+    const farCell = { ...n, cell: { ...n.cell, x: n.cell.x - 1000 } };
+    expect(broken({ textAreas: [{ ...t!, nodes: [farCell, ...t!.nodes.slice(1)] }] })).toEqual(
+      expect.arrayContaining([expect.stringContaining('outside the grid')])
     );
+    const farLabel = { ...n, label: { ...n.label, x: n.label.x - 1000 } };
+    expect(broken({ textAreas: [{ ...t!, nodes: [farLabel, ...t!.nodes.slice(1)] }] })).toEqual(
+      expect.arrayContaining([expect.stringContaining('crosses the outline')])
+    );
+    // An area flagged `overflow: true` is exempt from outline containment.
+    expect(
+      broken({ textAreas: [{ ...t!, overflow: true, nodes: [farLabel, ...t!.nodes.slice(1)] }] })
+    ).not.toEqual(expect.arrayContaining([expect.stringContaining('crosses the outline')]));
     // A text node drawn on its set's label (#1295).
     const label = base.areas[0]!.label!;
     const onLabel = { ...n, label: { ...n.label, x: label.x, y: label.y } };
     expect(broken({ textAreas: [{ ...t!, nodes: [onLabel, ...t!.nodes.slice(1)] }] })).toEqual(
       expect.arrayContaining([expect.stringContaining('text node a1 meets the label of A')])
     );
+    // Two text nodes of different areas overlapping (#1449, D856).
+    const { model: gridModel } = fixture(`${LAYOUT}/text-grid`);
+    const { layout: gridLayout } = laid(`${LAYOUT}/text-grid`);
+    const [ga, gab] = gridLayout.textAreas;
+    const collided = { ...gab!.nodes[0]!, label: ga!.nodes[0]!.label };
+    expect(
+      vennLayoutViolations(gridModel, {
+        ...gridLayout,
+        textAreas: [ga!, { ...gab!, nodes: [collided] }],
+      })
+    ).toEqual(expect.arrayContaining([expect.stringContaining('meets text node ab')]));
     // Two labels on one spot, and a size that does not match the area.
     const { model: two } = fixture('pr-check/1-should-render-a-simple-two-set-venn-diagram');
     const { layout: pair } = laid('pr-check/1-should-render-a-simple-two-set-venn-diagram');

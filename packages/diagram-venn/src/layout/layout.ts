@@ -31,20 +31,23 @@ import {
   type TextCentre,
 } from '../solver/index.ts';
 import { slotOf } from '../theme/slots.ts';
-import { boxUnion, drawnBoxes, overlaps } from './geometry.ts';
+import { boxUnion, drawnBoxes, overlaps, placeCentred } from './geometry.ts';
 import { NORMAL_WEIGHT, VENN_METRICS } from './metrics.ts';
 import { vennStyles } from './styles.ts';
+import {
+  layoutTextAreas,
+  type TextAreaDatum,
+  type TextGridParts,
+  type TextMeasure,
+} from './text-grid.ts';
 import type {
-  Circle,
   PlacedLabel,
   Point,
-  Rect,
   VennAreaLayout,
+  VennCircle,
   VennDebugShapes,
   VennLayout,
   VennStyleProperties,
-  VennTextArea,
-  VennTextNodeLayout,
 } from './types.ts';
 
 /** What the layout reads from the render context. */
@@ -107,7 +110,7 @@ export function layoutVenn(model: VennModel, ctx: VennLayoutContext): VennLayout
   };
   // The layout measures a label at several widths; each text is read, and warned about, once.
   const sources = new Map<string, ReturnType<typeof readLabel>>();
-  const measure: Measure = (text, labelFont, maxWidth, markdown = false) => {
+  const measure: TextMeasure = (text, labelFont, maxWidth, markdown = false) => {
     const written = markdown ? text.slice(1, -1) : text;
     const key = `${markdown ? 'm' : 'p'}${written}`;
     const source = sources.get(key) ?? readLabel(written, { markdown }, reading);
@@ -135,23 +138,30 @@ export function layoutVenn(model: VennModel, ctx: VennLayoutContext): VennLayout
     capped(text, fonts.label, maxWidth, (t, f, w) => measure(t, f, w, markdown))
   );
   const styles = vennStyles(model);
+  const circleStroke = m.circleStroke * scale;
+  const setCircles = setCirclesOf(drawn, solved, styles, circleStroke);
+
+  // Text nodes (v12 `renderTextNodes`, D750, D856), on the areas drawn, keyed as v12 (the last
+  // copy). Laid out before `areasOf` so a cramped area may lift its own label upward (D856).
+  const byKey = new Map<string, TextAreaDatum>();
+  for (const d of drawn) byKey.set(idsKey(d.sets), d);
+  const gridParts: TextGridParts = {
+    scale,
+    labels,
+    setCircles,
+    font: fonts.text,
+    measure,
+    styles,
+    warn: ctx.warn ?? ignoreWarning,
+  };
+  const textAreas = layoutTextAreas(model, byKey, solved, gridParts);
+
   const areas = areasOf({
     drawn,
     solved,
     labels,
     styles,
-    circleStroke: m.circleStroke * scale,
-  });
-
-  // Text nodes (v12 `renderTextNodes`), on the areas drawn, keyed as v12 (the last copy).
-  const byKey = new Map<string, Datum>();
-  for (const d of drawn) byKey.set(idsKey(d.sets), d);
-  const textAreas = textAreasOf(model, byKey, solved, {
-    scale,
-    labels,
-    font: fonts.text,
-    measure,
-    styles,
+    setCircles,
   });
 
   const debug: VennDebugShapes | undefined = config.useDebugLayout
@@ -257,18 +267,35 @@ function placeLabels(
   return placed;
 }
 
+/** Builds each drawn set's circle with its resolved stroke width. */
+function setCirclesOf(
+  drawn: readonly Datum[],
+  { circles }: Solved,
+  styles: ReadonlyMap<string, VennStyleProperties>,
+  circleStroke: number
+): Map<string, VennCircle> {
+  const out = new Map<string, VennCircle>();
+  for (const d of drawn) {
+    const id = setIdOf(d);
+    if (id === undefined) continue;
+    const { x, y, radius } = circles[id]!;
+    const style = styles.get(idsKey(d.sets));
+    out.set(id, { x, y, radius, strokeWidth: strokeOf(style?.['stroke-width'], circleStroke) });
+  }
+  return out;
+}
+
 /** What {@link areasOf} builds the drawn areas from. */
 interface AreaParts {
   readonly drawn: readonly Datum[];
   readonly solved: Solved;
   readonly labels: ReadonlyMap<string, PlacedLabel | undefined>;
   readonly styles: ReadonlyMap<string, VennStyleProperties>;
-  /** `5s`, for a set no style gives a `stroke-width`. */
-  readonly circleStroke: number;
+  readonly setCircles: ReadonlyMap<string, VennCircle>;
 }
 
 /** The drawn areas in v12's order, a set's with its circle and slot. */
-function areasOf({ drawn, solved, labels, styles, circleStroke }: AreaParts): VennAreaLayout[] {
+function areasOf({ drawn, solved, labels, styles, setCircles }: AreaParts): VennAreaLayout[] {
   const { circles, centres } = solved;
   let setIndex = 0;
   return drawn.map((d): VennAreaLayout => {
@@ -287,13 +314,13 @@ function areasOf({ drawn, solved, labels, styles, circleStroke }: AreaParts): Ve
       ...(label ? { label } : {}),
       ...(style ? { style } : {}),
     };
-    if (setIdOf(d) === undefined) return { kind: 'overlap', ...common };
-    const { x, y, radius } = members[0]!;
+    const id = setIdOf(d);
+    if (id === undefined) return { kind: 'overlap', ...common };
     const index = setIndex++;
     return {
       kind: 'set',
       ...common,
-      circle: { x, y, radius, strokeWidth: strokeOf(style?.['stroke-width'], circleStroke) },
+      circle: setCircles.get(id)!,
       index,
       slot: slotOf(index),
     };
@@ -311,9 +338,6 @@ function strokeOf(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
-/** A text laid out by the label handler; `markdown`: the parser marked it a markdown string. */
-type Measure = (text: string, font: FontKey, maxWidth: number, markdown?: boolean) => MeasuredLabel;
-
 /** A line break as core's label layout reads one. */
 const RE_BREAK = /\\n|\r\n?|\n|<br\s*\/?>/gi;
 
@@ -323,7 +347,12 @@ const RE_BREAK = /\\n|\r\n?|\n|<br\s*\/?>/gi;
  * the label wraps at `maxWidth`, and when that needs more than three lines, at the narrowest
  * wider width that keeps it to three, found by halving.
  */
-function capped(text: string, font: FontKey, maxWidth: number, measure: Measure): MeasuredLabel {
+function capped(
+  text: string,
+  font: FontKey,
+  maxWidth: number,
+  measure: TextMeasure
+): MeasuredLabel {
   const { maxLabelLines: max, labelWidthSteps } = VENN_METRICS;
   const parts = text.split(RE_BREAK);
   const source =
@@ -360,230 +389,4 @@ function clear(label: PlacedLabel, taken: readonly PlacedLabel[]): PlacedLabel {
     if (on.length === 0) return at;
     at = { ...at, y: Math.max(at.y, ...on.map((t) => t.y + t.height)) };
   }
-}
-
-/** A label's box centred on `(x, y)`. */
-function placeCentred(text: MeasuredLabel, x: number, y: number): PlacedLabel {
-  return {
-    x: x - text.width / 2,
-    y: y - text.height / 2,
-    width: text.width,
-    height: text.height,
-    text,
-  };
-}
-
-/** What the text grid reads. */
-interface GridParts {
-  readonly scale: number;
-  /** The placed labels, by area: a grid starts below its own and those it meets (D750). */
-  readonly labels: ReadonlyMap<string, PlacedLabel | undefined>;
-  readonly font: FontKey;
-  readonly measure: Measure;
-  readonly styles: ReadonlyMap<string, VennStyleProperties>;
-}
-
-/**
- * v12 `renderTextNodes`: each area's text nodes in a grid about its text centre. In an area
- * with a placed label the grid starts below that label and every other one it would meet, and
- * stays inside the inner circle where its nodes fit (D750, {@link clearGrid}).
- */
-function textAreasOf(
-  model: VennModel,
-  byKey: ReadonlyMap<string, Datum>,
-  { circles, centres }: Solved,
-  parts: GridParts
-): VennTextArea[] {
-  const m = VENN_METRICS;
-  const { scale } = parts;
-  const groups = new Map<string, VennModel['textNodes'][number][]>();
-  for (const node of model.textNodes) {
-    const key = idsKey(node.sets);
-    const group = groups.get(key);
-    if (group) group.push(node);
-    else groups.set(key, [node]);
-  }
-
-  const out: VennTextArea[] = [];
-  for (const [key, nodes] of groups) {
-    const area = byKey.get(key);
-    const centre = visible(centres.get(key));
-    if (!area || !centre) continue;
-    const members = area.sets.map((id) => circles[id]!);
-    const minCircleRadius = Math.min(...members.map((c) => c.radius));
-    const innerRadiusRaw = Math.min(
-      ...members.map((c) => c.radius - Math.hypot(centre.x - c.x, centre.y - c.y))
-    );
-    let innerRadius = Number.isFinite(innerRadiusRaw) ? Math.max(0, innerRadiusRaw) : 0;
-    if (innerRadius === 0 && Number.isFinite(minCircleRadius)) {
-      innerRadius = minCircleRadius * m.innerRadiusFallback;
-    }
-
-    const innerWidth = Math.max(m.textBoxMinWidth * scale, innerRadius * m.textBoxFactor);
-    const innerHeight = Math.max(m.textBoxMinHeight * scale, innerRadius * m.textBoxFactor);
-    const hasLabel = area.label !== undefined && area.label.length > 0;
-    const labelOffsetBase = hasLabel
-      ? Math.min(m.labelOffsetMax * scale, innerRadius * m.labelOffsetFactor)
-      : 0;
-    const fewOffset = nodes.length <= m.fewNodes ? m.fewNodesOffset * scale : 0;
-    const inner = { x: centre.x, y: centre.y, radius: innerRadius };
-    const v12Grid = {
-      x: centre.x - innerWidth / 2,
-      y: centre.y - innerHeight / 2 + labelOffsetBase + fewOffset,
-      width: innerWidth,
-      height: innerHeight,
-    };
-    const cols = Math.max(1, Math.ceil(Math.sqrt(nodes.length)));
-    const rows = Math.max(1, Math.ceil(nodes.length / cols));
-    const cells = { inner, v12: v12Grid, nodes, cols, rows, own: parts.labels.get(key) };
-    const v12Nodes = placeNodes(cells, v12Grid, parts);
-    const cleared = clearGrid(cells, v12Nodes, parts);
-    const grid = cleared?.grid ?? v12Grid;
-    const placed = cleared ? placeNodes(cleared.cells, grid, parts) : v12Nodes;
-    out.push({ sets: area.sets, inner, grid, nodes: placed });
-  }
-  return out;
-}
-
-/** One area's text nodes and what their grid is made from. */
-interface GridCells {
-  readonly inner: Readonly<Circle>;
-  /** v12's grid: its width caps the new one, its top is the highest the new one starts. */
-  readonly v12: Rect;
-  readonly nodes: VennModel['textNodes'];
-  readonly cols: number;
-  readonly rows: number;
-  /** The area's placed label, if any. */
-  readonly own: PlacedLabel | undefined;
-}
-
-/** `cells`' nodes in `grid`, row by row, each wrapped to its box (90 % of its cell). */
-function placeNodes(cells: GridCells, grid: Rect, parts: GridParts): VennTextNodeLayout[] {
-  const { cellFactor } = VENN_METRICS;
-  const cellWidth = grid.width / cells.cols;
-  const cellHeight = grid.height / cells.rows;
-  return cells.nodes.map((node, i) => {
-    const col = i % cells.cols;
-    const row = Math.floor(i / cells.cols);
-    const x = grid.x + cellWidth * (col + 1 / 2);
-    const y = grid.y + cellHeight * (row + 1 / 2);
-    const boxWidth = cellWidth * cellFactor;
-    const boxHeight = cellHeight * cellFactor;
-    const text = parts.measure(node.label ?? node.id, parts.font, boxWidth, node.markdown);
-    const style = parts.styles.get(idsKey([node.id]));
-    return {
-      ast: node.ast,
-      id: node.id,
-      cell: {
-        x: grid.x + cellWidth * col,
-        y: grid.y + cellHeight * row,
-        width: cellWidth,
-        height: cellHeight,
-      },
-      box: { x: x - boxWidth / 2, y: y - boxHeight / 2, width: boxWidth, height: boxHeight },
-      label: placeCentred(text, x, y),
-      ...(style ? { style } : {}),
-    };
-  });
-}
-
-/**
- * D750: the grid of an area with a placed label, or of one whose nodes in v12's grid meet a
- * label, with its {@link fewerColumns}; undefined for any other area, which keeps v12's grid.
- * It starts `labelTextGap` below the area's own label (or the labels its nodes met), and below
- * every label its node boxes would then meet, and is {@link fitted} under that line. Only the
- * boxes count: an empty cell or the room between boxes may lie on a label, so a grid moves
- * down only for a label that one of its nodes would meet.
- */
-function clearGrid(
-  v12Cells: GridCells,
-  v12Nodes: readonly VennTextNodeLayout[],
-  parts: GridParts
-): { cells: GridCells; grid: Rect } | undefined {
-  const gap = VENN_METRICS.labelTextGap * parts.scale;
-  const labels = [...parts.labels.values()].filter((l): l is PlacedLabel => l !== undefined);
-  const first = v12Cells.own
-    ? [v12Cells.own]
-    : labels.filter((l) => v12Nodes.some((n) => overlaps(n.label, l)));
-  if (first.length === 0) return undefined;
-  const cells = fewerColumns(v12Cells, parts);
-  const below = (met: readonly PlacedLabel[]): number =>
-    Math.max(...met.map((l) => l.y + l.height + gap));
-  let grid = fitted(cells, Math.max(cells.v12.y, below(first)), parts);
-  // Each pass starts the grid below a label a node box met, so it meets that one no more.
-  for (;;) {
-    const boxes = placeNodes(cells, grid, parts).map((n) => n.box);
-    const met = labels.filter((l) => boxes.some((b) => overlaps(b, l)));
-    if (met.length === 0) return { cells, grid };
-    grid = fitted(cells, below(met), parts);
-  }
-}
-
-/**
- * The grid whose top is `top`, centred on the inner circle, each row as high as its tallest
- * node over `cellFactor`. It starts at v12's width and narrows to the inner circle's chord at
- * its edge farther from the centre, pass by pass (narrower boxes wrap the nodes onto more
- * lines), while every node still fits its box and the grid stays above the circle's bottom:
- * then its cells are inside the inner circle.
- */
-function fitted(cells: GridCells, top: number, parts: GridParts): Rect {
-  const m = VENN_METRICS;
-  const { scale } = parts;
-  const least = { width: m.textBoxMinWidth * scale, height: m.textBoxMinHeight * scale };
-  const fit = (width: number): { height: number; fits: boolean } => {
-    const { texts, fits } = boxed(cells, cells.cols, width, parts);
-    const tallest = Math.max(...texts.map((t) => t.height));
-    return { height: Math.max(least.height, (cells.rows * tallest) / m.cellFactor), fits };
-  };
-  let width = cells.v12.width;
-  let { height } = fit(width);
-  for (let pass = 0; pass < m.gridPasses; pass++) {
-    const next = Math.max(least.width, Math.min(width, chord(cells.inner, top, height)));
-    if (next >= width) break;
-    const at = fit(next);
-    // Narrower boxes that push the grid past the circle's bottom gain nothing.
-    if (!at.fits || top + at.height > cells.inner.y + cells.inner.radius) break;
-    width = next;
-    height = at.height;
-  }
-  return { x: cells.inner.x - width / 2, y: top, width, height };
-}
-
-/**
- * `cells` in as many columns as v12's, or fewer, as the widest word of any node (its width
- * wrapped at 0) then fits its box at v12's width: a word wider than its box would run into its
- * neighbours. One column when none fits.
- */
-function fewerColumns(cells: GridCells, parts: GridParts): GridCells {
-  const word = Math.max(
-    ...cells.nodes.map((n) => parts.measure(n.label ?? n.id, parts.font, 0, n.markdown).width)
-  );
-  const room = Math.floor((cells.v12.width * VENN_METRICS.cellFactor) / word);
-  const cols = Math.max(1, Math.min(cells.cols, room));
-  if (cols === cells.cols) return cells;
-  return { ...cells, cols, rows: Math.ceil(cells.nodes.length / cols) };
-}
-
-/** `cells`' nodes wrapped to their boxes in a grid `width` wide of `cols` columns. */
-function boxed(
-  cells: GridCells,
-  cols: number,
-  width: number,
-  parts: GridParts
-): { texts: MeasuredLabel[]; fits: boolean } {
-  const box = (width / cols) * VENN_METRICS.cellFactor;
-  const texts = cells.nodes.map((n) => parts.measure(n.label ?? n.id, parts.font, box, n.markdown));
-  return { texts, fits: texts.every((t) => t.width <= box) };
-}
-
-/**
- * The width of `inner` at the edge of a band from `top`, `height` high, farther from its
- * centre; at the top edge when the band reaches past the circle.
- */
-function chord(inner: Readonly<Circle>, top: number, height: number): number {
-  const r = inner.radius;
-  const d0 = top - inner.y;
-  const d1 = d0 + height;
-  const far = d1 <= r ? Math.max(Math.abs(d0), d1) : Math.abs(d0);
-  return 2 * Math.sqrt(Math.max(0, r * r - far * far));
 }

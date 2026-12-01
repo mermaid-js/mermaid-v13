@@ -110,10 +110,15 @@ export interface VennTextArea {
   readonly inner: Readonly<Circle>;
   /**
    * The grid. v12's, `max(80s, 1.9 · r)` by `max(60s, 1.9 · r)` about the centre, moved down by
-   * the label offset, where the area has no label and its nodes meet none; else below the labels
-   * and inside the inner circle where the nodes fit (D750).
+   * the label offset, where the area has no label and its nodes clear labels, other text nodes
+   * and its outline; else fitted inside the exact region, shrinking down to `minTextFontSize` if
+   * needed (D750, D856).
    */
   readonly grid: Rect;
+  /** The font size (px) this area's text nodes were measured in, and so are drawn in (D856). */
+  readonly fontSize: number;
+  /** Set when the area's text nodes could not fit inside its outline at `minTextFontSize` (D856). */
+  readonly overflow?: true;
   /** In source order. */
   readonly nodes: readonly VennTextNodeLayout[];
 }

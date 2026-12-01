@@ -17,7 +17,7 @@ import { computeTextCentres, type TextCentre } from './regions.ts';
 import { nullRecord } from '../model.ts';
 import { fitCircles, type Area } from './solve.ts';
 
-export { intersectionAreaPath } from './regions.ts';
+export { getOverlappingCircles, intersectionAreaPath } from './regions.ts';
 export type { RegionArc, RegionPath, TextCentre } from './regions.ts';
 export type { Circle, Point } from './circles.ts';
 export type { Area } from './solve.ts';

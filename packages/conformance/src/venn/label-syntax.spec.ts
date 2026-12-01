@@ -37,12 +37,12 @@ describe('venn render: label syntax (#1368)', () => {
       'union / **bold** / _ital_',
     ]);
     expect(labelsOf(svg, 'text')).toEqual([
-      'text **bold** / _ital_',
-      'text [b:bold] [i:ital]',
-      '`text **bold** / _ital_`',
-      'text a `code` b',
-      'text / [b:bold] / [i:ital] / next H / [s:2]O',
-      'text / one / two',
+      'text / **bold** / _ital_',
+      'text / [b:bold] / [i:ital]',
+      '`text / **bold** / _ital_`',
+      'text a / `code` / b',
+      'text [b:bold] [i:ital] / next H[s:2]O',
+      'text one / two',
     ]);
     expect(labelsOf(svg, 'title')).toEqual(['title **bold** _ital_']);
   });
@@ -75,10 +75,10 @@ describe('venn render: label syntax (#1368)', () => {
       expect(labelsOf(svg, 'text')).toEqual([
         'text / [b:bold] / [i:ital]',
         'text / [b:bold] / [i:ital]',
-        '[m:text] / [m:**bold**] / [m:_ital_]',
+        '[m:text **bold**] / [m:_ital_]',
         'text a [m:code] b',
-        'text / [b:bold] / [i:ital] / next H / [s:2]O',
-        'text / one / two',
+        'text [b:bold] [i:ital] / next H[s:2]O',
+        'text one / two',
       ]);
       expect(labelsOf(svg, 'title')).toEqual(['title [b:bold] [i:ital]']);
     }

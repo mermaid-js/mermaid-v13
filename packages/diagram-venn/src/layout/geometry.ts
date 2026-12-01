@@ -2,7 +2,19 @@
  * Rectangle and circle helpers the layout and its invariants share: overlap, the box about a
  * circle, and everything a layout draws as boxes in the diagram frame (what `bounds` covers).
  */
-import type { Circle, Rect, VennLayout } from './types.ts';
+import type { MeasuredLabel } from '@mermaid-js/core/text';
+import type { Circle, PlacedLabel, Rect, VennLayout } from './types.ts';
+
+/** A label's box centred on `(x, y)`. */
+export function placeCentred(text: MeasuredLabel, x: number, y: number): PlacedLabel {
+  return {
+    x: x - text.width / 2,
+    y: y - text.height / 2,
+    width: text.width,
+    height: text.height,
+    text,
+  };
+}
 
 /** Whether `a` and `b` overlap by more than `eps` (touching is not overlapping). */
 export const overlaps = (a: Rect, b: Rect, eps = 0): boolean =>

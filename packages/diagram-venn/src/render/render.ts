@@ -147,7 +147,7 @@ function drawTextNodes({ w, layout, textNodes }: Scene): void {
   const dash = (d: readonly number[]): string => d.map((n) => n * layout.scale).join(' ');
   w.open('g', { class: 'venn-text-nodes' });
   layout.textAreas.forEach((t: VennTextArea, k) => {
-    w.open('g', { class: 'venn-text-area', 'font-size': layout.fonts.text.size });
+    w.open('g', { class: 'venn-text-area', 'font-size': t.fontSize });
     if (debug)
       w.leaf('circle', {
         class: 'venn-text-debug-circle',

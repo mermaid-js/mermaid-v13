@@ -7,22 +7,19 @@
  * - circle areas are proportional to the sizes (one px² per unit of size for every set; a
  *   repeated set is one circle, at its last size);
  * - circles are inside the chart's box, `width × (height − titleHeight)`;
- * - text: each text node's cell centre (where its label is centred) is inside its area's inner
- *   circle, each cell is inside the area's grid and the cells do not overlap. Whole cells are
- *   not checked against the inner circle: v12's grid, which an area keeps when it has no label
- *   and its nodes meet none (D750), is the `1.9 · r` square about it, so every cell's corners
- *   reach past it. Two rules put a cell centre past the circle too, when the circle is small for
- *   the canvas width or the nodes: the grid's least size (`80s × 60s`) and its move down (v12's
- *   `min(32s, r / 4)` and `30s`, and D750's start below the labels); a centre is let past for
- *   those only (GAPS #491);
+ * - text: each text node's cell is inside its area's grid and cells within an area do not
+ *   overlap; every text node's label lies inside its area's exact stroke-adjusted region unless
+ *   the area is flagged `overflow` (warned via `VENN_REGION_TOO_SMALL`, D856);
  * - the labels of different areas do not overlap (a repeated area's copies share one place);
  * - no text node's label meets a set or overlap label, its own area's or a neighbour's (D750);
+ * - no two text nodes' labels of different areas overlap (D856);
  * - everything drawn is inside `bounds`.
  */
 import { idsKey, setIdOf, type VennModel } from '../model.ts';
 import { circleBox, drawnBoxes, overlaps } from './geometry.ts';
-import { VENN_METRICS } from './metrics.ts';
-import type { Circle, Rect, VennLayout } from './types.ts';
+import { areaRegion, overlappingSets, rectInRegion } from './region.ts';
+import { firstAreaOverlap, indexTextGrid, type GridIndex } from './text-grid.ts';
+import type { Circle, Rect, VennCircle, VennLayout } from './types.ts';
 import {
   EPS,
   numbers,
@@ -43,9 +40,10 @@ export function vennLayoutViolations(model: VennModel, layout: VennLayout): stri
   // Lengths are compared to the canvas: the tolerance scales with it.
   const eps = EPS * Math.max(1, layout.width, layout.height);
   circlesProportional(model, layout, eps, out);
-  textInInnerCircles(layout, eps, out);
+  textInRegions(layout, eps, out);
   labelsApart(layout, eps, out);
   textClearOfLabels(layout, eps, out);
+  textNodesApart(layout, eps, out);
   for (const [what, box] of drawnBoxes(layout)) {
     if (!inside(box, layout.bounds, eps)) {
       out.push(`${what} ${printed(box)} is outside the bounds ${printed(layout.bounds)}`);
@@ -96,26 +94,20 @@ function circlesProportional(
 }
 
 /**
- * Each text node's cell centre inside its area's inner circle, but where v12's least grid size
- * or the grid's move down puts it out; cells in the grid, apart.
+ * Each text node's cell in its grid, cells in an area apart, and each non-overflowing area's
+ * node labels inside its exact stroke-adjusted region (D856).
  */
-function textInInnerCircles(layout: VennLayout, eps: number, out: string[]): void {
+function textInRegions(layout: VennLayout, eps: number, out: string[]): void {
+  const setCircles = new Map<string, VennCircle>();
+  for (const a of layout.areas) if (a.kind === 'set') setCircles.set(a.sets[0]!, a.circle);
+  const overlapped = overlappingSets(setCircles);
+
   for (const t of layout.textAreas) {
-    const { radius } = t.inner;
-    // v12 makes the grid at least 80s × 60s, and moves it down by the label offset (and D750
-    // below the labels).
-    const leastSize =
-      t.grid.width > VENN_METRICS.textBoxFactor * radius + eps ||
-      t.grid.height > VENN_METRICS.textBoxFactor * radius + eps;
-    const down = t.grid.y + t.grid.height / 2 - t.inner.y;
+    const region = areaRegion(t.sets, setCircles, overlapped);
     t.nodes.forEach((n, i) => {
-      const cx = n.cell.x + n.cell.width / 2;
-      const cy = n.cell.y + n.cell.height / 2;
-      const d = Math.hypot(cx - t.inner.x, cy - t.inner.y);
-      const unmoved = Math.hypot(cx - t.inner.x, cy - down - t.inner.y);
-      if (d > radius + eps && !leastSize && unmoved > radius + eps) {
+      if (!t.overflow && !rectInRegion(n.label, region, eps)) {
         out.push(
-          `text node ${n.id}: its cell centre is ${d.toFixed(2)} from the inner circle's, past its radius ${t.inner.radius.toFixed(2)}`
+          `text node ${n.id}: label ${printed(n.label)} crosses the outline of ${t.sets.join(' ∩ ')}`
         );
       }
       if (!inside(n.cell, t.grid, eps)) {
@@ -129,6 +121,24 @@ function textInInnerCircles(layout: VennLayout, eps: number, out: string[]): voi
         }
       }
     });
+  }
+}
+
+/** No two text nodes' labels of different areas overlap (D856). */
+function textNodesApart(layout: VennLayout, eps: number, out: string[]): void {
+  const indexed: { name: string; index: GridIndex }[] = layout.textAreas.map((t) => ({
+    name: t.sets.join(' ∩ '),
+    index: indexTextGrid(t.grid, t.nodes),
+  }));
+  for (let i = 0; i < indexed.length; i++) {
+    for (let j = i + 1; j < indexed.length; j++) {
+      const hit = firstAreaOverlap(indexed[i]!.index, indexed[j]!.index, eps);
+      if (hit) {
+        out.push(
+          `text node ${hit[0].id} (${indexed[i]!.name}) meets text node ${hit[1].id} (${indexed[j]!.name})`
+        );
+      }
+    }
   }
 }
 
