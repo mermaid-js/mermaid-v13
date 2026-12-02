@@ -8,7 +8,7 @@ import { assignEdges, budgetPorts, levelsOf } from './compound-levels.ts';
 import { orderByFlatLayout } from './compound-layer.ts';
 import { placeOwnEdges, placeOwnLabels, setUpOwnEdges } from './compound-own.ts';
 import { hintPorts, place } from './compound-place.ts';
-import { restore, snapshot, type Compound } from './compound-state.ts';
+import { restore, snapshot, type Compound, type Laid } from './compound-state.ts';
 import { routeCrossings, styleOf, type Style } from './crossings.ts';
 import type { LayeredOptions } from './layered.ts';
 import type { Dir } from '../types.ts';
@@ -203,7 +203,8 @@ export function compoundLayout(
   nodes: CNode[],
   edges: CEdge[],
   rootDir: Dir,
-  opt: LayeredOptions
+  opt: LayeredOptions,
+  laid?: Map<number, Laid[]>
 ): CompoundResult {
   const { levelOf, order, depth } = levelsOf(nodes, rootDir);
   const c: Compound = {
@@ -230,7 +231,8 @@ export function compoundLayout(
     flat: false,
     flatCrossings: 0,
     farHint: undefined,
-    laid: new Map(),
+    laid: laid ?? new Map<number, Laid[]>(),
+    shared: laid !== undefined,
     total: { width: 0, height: 0 },
   };
   c.ports = budgetPorts(c);

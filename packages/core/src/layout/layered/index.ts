@@ -24,6 +24,7 @@ import {
   type CEdge,
   type CNode,
 } from './compound.ts';
+import type { Laid } from './compound-state.ts';
 import { hits, markerRect, OUTWARD, rectOf, type Rect } from './end-markers.ts';
 import { gridHooks, type GridHooks } from './grid.ts';
 import { gridObstacles, type GridBorders } from './grid-obstacles.ts';
@@ -40,6 +41,13 @@ import {
 } from './ports.ts';
 import { clearTitles, type TitleGrow } from './titles.ts';
 import { pxProfile, type LayoutMetrics } from '../units.ts';
+
+// A layout done again for titles (D865): how much each tight group widens, and the levels laid
+// out before, kept so that only the levels the widening changes are laid out again.
+interface Redo {
+  titleGrow?: TitleGrow;
+  cache?: Map<number, Laid[]>;
+}
 
 // A layout done again for its facing ports (D841): their sides, and how many more tries are left.
 interface Again {
@@ -169,11 +177,14 @@ function check(graph: LayoutGraph): void {
 // edge-end labels.
 function grown(graph: LayoutGraph, dir: Dir, tight: boolean): LayoutModel {
   const hooks = gridHooks(graph.grid);
-  const first = run(graph, dir, tight, hooks);
+  // The levels laid out, kept for a layout done again for a title: only the levels it widens
+  // change (D865).
+  const cache = hooks || !graph.groups.some((g) => g.title) ? undefined : new Map<number, Laid[]>();
+  const first = run(graph, dir, tight, hooks, { cache });
   if (!hooks)
     return endLabels(
       graph,
-      clearTitles(graph, first, (titleGrow) => run(graph, dir, tight, hooks, titleGrow)),
+      clearTitles(graph, first, (titleGrow) => run(graph, dir, tight, hooks, { titleGrow, cache })),
       0
     );
   const done = hooks.grow(graph, first, (g) => run(g, dir, tight, hooks));
@@ -457,7 +468,7 @@ function run(
   rootDir: Dir,
   tight: boolean,
   hooks?: GridHooks,
-  titleGrow?: TitleGrow,
+  redo: Redo = {},
   again?: Again
 ): LayoutModel {
   const M = graph.metrics ?? pxProfile.engine;
@@ -465,7 +476,7 @@ function run(
   // The room the frame of a group takes on the grid, and the margin the cells are counted from.
   const cell = hooks?.cell ?? 0;
   const nodeCount = graph.nodes.length;
-  const { cnodes, index, bands } = compoundNodes(graph, tight, scaled, cell, titleGrow);
+  const { cnodes, index, bands } = compoundNodes(graph, tight, scaled, cell, redo.titleGrow);
 
   const ends = graph.edges.map((e) => [index.get(e.source)!, index.get(e.target)!] as const);
   hooks?.roomForMembers(cnodes, ends);
@@ -497,7 +508,7 @@ function run(
   });
 
   const opt = layeredOptions(graph, tight, scaled, M, hooks);
-  const total = compoundLayout(cnodes, cedges, rootDir, opt);
+  const total = compoundLayout(cnodes, cedges, rootDir, opt, redo.cache);
 
   const margin = marginOf(graph, hooks);
   const pad = margin - cell / 2; // on the grid, a coordinate is a cell index (D78)
@@ -545,7 +556,7 @@ function run(
   };
   const tries = again?.tries ?? 4;
   const sides = plans && tries > 0 && misfits(graph, plans, ends, dirOf, (i) => boxes[i]!);
-  if (sides) return run(graph, rootDir, tight, hooks, titleGrow, { sides, tries: tries - 1 });
+  if (sides) return run(graph, rootDir, tight, hooks, redo, { sides, tries: tries - 1 });
   if (plans) grow(laid, routePoints(laid), margin);
   // Named sides are not read here: `honourSides` (`@mermaid-js/core/layout/sides`) draws them
   // on the model, called by the diagram that names them, and places the end labels again (D718).

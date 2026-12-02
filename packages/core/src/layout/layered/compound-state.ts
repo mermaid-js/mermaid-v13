@@ -193,5 +193,7 @@ export interface Compound {
   flatCrossings: number;
   farHint: ((level: Level, port: PortEdge) => number) | undefined;
   laid: Map<number, Laid[]>;
+  // Whether `laid` is kept for a layout done again (D865), so even levels laid out once go in it.
+  shared: boolean;
   total: CompoundResult;
 }
