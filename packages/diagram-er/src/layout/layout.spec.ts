@@ -119,7 +119,7 @@ describe('entity tables in px', () => {
       width: cell('string') + cell('name') + cell('PK') + 6 * pad.x,
       height: 2 * (line() + 2 * pad.y),
     });
-    // Self-loops, port pitch and port separation sized for the cardinality marks (#124, #1364, D857);
+    // Self-loops, port pitch and port separation sized for the cardinality marks (#124, #1364, D865);
     // the rest is the profile's.
     expect(graph.metrics).toEqual({ ...pxProfile.engine, loop: 42, portPitch: 26, portSep: 36 });
     expect(graph.grid).toBeUndefined();

@@ -185,7 +185,7 @@ describe('layered keeps routes out of group titles (D850, #675)', () => {
     expect(ascii.text).toContain('Payments');
   });
 
-  it('widens tight groups so crossed titles clear entering edges inside the frame (flowchart, ER, and 3-edge c4-beta; D857, #1364)', async () => {
+  it('widens tight groups so crossed titles clear entering edges inside the frame (flowchart, ER, and 3-edge c4-beta; D865, #1364)', async () => {
     const tightFlow = [
       'flowchart TD',
       '  A[Order] --> B',
@@ -223,7 +223,7 @@ describe('layered keeps routes out of group titles (D850, #675)', () => {
       expectTitlesInside(er.graph, er.model);
     }
 
-    // 3-edge c4-beta tight container boundary case (#675, D857): boundary widens on the nearer
+    // 3-edge c4-beta tight container boundary case (#675, D865): boundary widens on the nearer
     // side so its title shifts cleanly off all three entering edges inside the frame.
     const c4Tight = [
       'c4-beta container',

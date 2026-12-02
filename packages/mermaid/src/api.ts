@@ -67,10 +67,10 @@ function blocksOf(k: Session): BlockLoader {
       analyser.analyse(text, s, plugin, found, host).analysis,
     load: (id) => k.registry.load(id),
     loaded: (id) => k.registry.plugin(id),
-    resources: async (a, format) => {
-      if (format === 'svg') return loadFor(k, a, false);
+    resources: async (a, format, s) => {
+      if (format === 'svg') return loadFor(k, a, false, s);
       // A block without text output is a stand-in, which needs nothing loaded.
-      if (analyser.textOf(a)) await Promise.all([loadText(k, a), loadFor(k, a, true)]);
+      if (analyser.textOf(a)) await Promise.all([loadText(k, a), loadFor(k, a, true, s)]);
     },
     draw: (text, s, options, a, id, inner) => {
       const { now, placeholders } = options ?? {};
@@ -176,7 +176,7 @@ export function createMermaid(
 
   /**
    * Draws synchronously what `prepare`/`preload` loaded. It neither runs nor waits for plugin
-   * discovery (the first-use Node scan): `await preload()` or `prepare()` first.
+   * discovery (a bundled build's list): `await preload()` or `prepare()` first.
    */
   function renderSync(text: string, options: TextRenderOptions): TextRenderResult;
   function renderSync(text: string, options?: SvgRenderOptions): RenderResult;

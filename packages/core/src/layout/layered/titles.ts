@@ -1,4 +1,4 @@
-// A pass over the pixel model, after the routes are final (D850, D857, #675, #1364). A group's
+// A pass over the pixel model, after the routes are final (D850, D865, #675, #1364). A group's
 // title sits in its top (or bottom, with `titlePosition`) padding (`groupModels`), where routes
 // entering or leaving the group there can run. A title that a route runs through moves along its
 // band to the nearest place `endLabelAcross` clear of every route, inside the group's side

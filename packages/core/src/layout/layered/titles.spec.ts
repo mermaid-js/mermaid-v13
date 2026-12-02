@@ -159,7 +159,7 @@ describe('layered group title clearing (D850, #675)', () => {
     }
   });
 
-  it('widens a tight group on the left (on a tie) so a wide crossed title clears the edge inside padding (D857, #1364)', () => {
+  it('widens a tight group on the left (on a tie) so a wide crossed title clears the edge inside padding (D865, #1364)', () => {
     const wideTitle = { width: 180, height: 14 };
     const g = baseGraph(
       [
@@ -184,7 +184,7 @@ describe('layered group title clearing (D850, #675)', () => {
     expect(pts[0]!.x).toBeCloseTo(pts[pts.length - 1]!.x, 4);
   });
 
-  it('widens a 3-edge tight group on the side needing less room so the title clears every edge (D857)', () => {
+  it('widens a 3-edge tight group on the side needing less room so the title clears every edge (D865)', () => {
     const title = { width: 120, height: 14 };
     const g = baseGraph(
       [
@@ -214,7 +214,7 @@ describe('layered group title clearing (D850, #675)', () => {
     }
   });
 
-  it('widens a tight group on the right when right adds less width than left (D857)', () => {
+  it('widens a tight group on the right when right adds less width than left (D865)', () => {
     const title = { width: 160, height: 14 };
     // `n1(40)` sits left of `n2(120)` so the group is 220 wide (`rx = 40`, centred title 30..190).
     // Placing the 160-wide title right of `e` (46..206) adds only 6 px on the right, vs 146 px left.
@@ -237,7 +237,7 @@ describe('layered group title clearing (D850, #675)', () => {
     expect(box.title.x + title.width / 2).toBeCloseTo(box.x + box.width / 2 - PAD, 4);
   });
 
-  it('widens nested tight groups inner-first so outer groups inherit the added width (D857)', () => {
+  it('widens nested tight groups inner-first so outer groups inherit the added width (D865)', () => {
     const g = baseGraph(
       [
         { id: 'top', width: 60, height: 30 },
@@ -258,7 +258,7 @@ describe('layered group title clearing (D850, #675)', () => {
     expect(outer.width).toBeCloseTo(inner.width + 2 * PAD, 4);
   });
 
-  it('clears a 4-level stack of nested tight groups without hitting a fixed pass cap (D857)', () => {
+  it('clears a 4-level stack of nested tight groups without hitting a fixed pass cap (D865)', () => {
     const g = baseGraph(
       [
         { id: 'top', width: 60, height: 30 },

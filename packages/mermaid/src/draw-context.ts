@@ -107,7 +107,8 @@ async function loadResources(registry: Registry, missing: readonly Resource[]): 
 function extensionNeeds(
   { hooks, iconPacks }: Session,
   a: Analysis,
-  ascii: boolean
+  ascii: boolean,
+  s: Snapshot
 ): readonly ExtensionNeed[] {
   if (hooks.size === 0) return [];
   const { parse, config } = a.prepared;
@@ -116,6 +117,7 @@ function extensionNeeds(
     iconPacks,
     config,
     format: ascii ? 'ascii' : 'svg',
+    deterministic: s.options.deterministic,
     labels: plugin.labels && (() => plugin.labels!(parse.model)),
     icons: plugin.icons && (() => plugin.icons!(parse.model)),
   });
@@ -139,10 +141,10 @@ export async function loadFontTables(k: Session, s: Snapshot): Promise<void> {
 }
 
 /** Loads what `a` draws with: layout, themes, plugin and extension resources. */
-export function loadFor(k: Session, a: Analysis, ascii: boolean): Promise<unknown> {
+export function loadFor(k: Session, a: Analysis, ascii: boolean, s: Snapshot): Promise<unknown> {
   return Promise.all([
     loadResources(k.registry, missingFor(k.registry, a, ascii)),
-    ...extensionNeeds(k, a, ascii).map((n) => n.load()),
+    ...extensionNeeds(k, a, ascii, s).map((n) => n.load()),
   ]);
 }
 
@@ -191,7 +193,7 @@ function applyMissingPolicy(
     ...missingFor(k.registry, analysis, textOutput),
     // An icon pack is missing only while `pending`: an unregistered one is unresolved (D291),
     // and so is a `failed` one until the next prepare() retries it (D299).
-    ...extensionNeeds(k, analysis, textOutput).flatMap(({ resource: r }) =>
+    ...extensionNeeds(k, analysis, textOutput, s).flatMap(({ resource: r }) =>
       r.kind !== 'iconPack' || k.iconPacks.state(r.name) === 'pending' ? r : []
     ),
   ];
@@ -274,7 +276,20 @@ function chooseLayout(
     : registry.layout(name, plugin.layoutEngine);
   warnLayout(asked, name, found, textOutput, warn);
   const ready = found.state === 'ready';
-  const offers: unknown = registry.layoutEntry(name)?.supports;
+  // The layout's part of the drawing (`layoutParts`), only when that layout lays it out: ready
+  // (a stand-in engine never is). Only mermaid's own part counts (#651).
+  const [lanes, part] = ready ? registry.layoutPart(plugin, name) : [];
+  // D862 (#690): any graph type may select `swimlane` (D535), but only a plugin whose lane part
+  // reaches the drawing draws lanes. Only with mermaid's own engine: a loader registered under
+  // the name has no lanes to promise, and text output never lays out with it.
+  const entry = registry.layoutEntry(name);
+  if (name === 'swimlane' && ready && !entry && !lanes) {
+    warn({
+      code: 'SWIMLANE_LANES_NOT_DRAWN',
+      message: `Layout "swimlane" draws lanes only for flowchart; this ${plugin.id} diagram's groups are placed side by side as plain groups.`,
+    });
+  }
+  const offers: unknown = entry?.supports;
   return {
     // D784: text output lays out with core's `layered`, whatever loader has the name.
     // `supports` is an offer: a value this Mermaid does not know is not asked for, and one that
@@ -287,9 +302,7 @@ function chooseLayout(
     // Only when ELK lays the graph out: with LAYOUT_UNKNOWN or ELK_NOT_INSTALLED, layered
     // draws every group, as that warning says.
     elkName: isElkName(name) && (ready || found.state === 'missing') ? name : undefined,
-    // The layout's part of the drawing (`layoutParts`), only when that layout lays it out:
-    // ready (a stand-in engine never is).
-    part: ready ? registry.layoutPart(plugin, name)[1] : undefined,
+    part,
   };
 }
 

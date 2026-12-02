@@ -31,7 +31,7 @@ export interface CNode {
   padTop: number;
   padBottom: number;
   minW: number;
-  // Signed extra width on a group (< 0 left, > 0 right) to clear a crossed title (D857).
+  // Signed extra width on a group (< 0 left, > 0 right) to clear a crossed title (D865).
   extra: number;
   // A group's title: in the bottom padding, not the top; -1 at the left, 0 in the middle, 1 at
   // the right.
