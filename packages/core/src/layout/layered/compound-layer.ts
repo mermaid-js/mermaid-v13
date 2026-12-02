@@ -10,7 +10,6 @@ import {
   Side,
   startSide,
   type Compound,
-  type Laid,
   type Level,
   type PortEdge,
 } from './compound-state.ts';
@@ -20,7 +19,6 @@ import {
   layoutInputs,
   ledge,
   lnode,
-  type LayeredOptions,
   type LEdge,
   type LNode,
   type LayeredResult,
@@ -185,19 +183,17 @@ function flatLayout(c: Compound): void {
   const vertical = c.rootDir === 'TB' || c.rootDir === 'BT';
   const flat = flatNodes(c.nodes, vertical);
   const { ledges, ledgeOf } = flatEdges(c.edges, flat.leaf, vertical);
-  // The flat graph holds no group boxes, so a layout done again for a title (D865) reuses it.
-  const opt = {
+  const laid = layered(flat.lnodes, ledges, {
     ...c.opt,
     groups: { of: Int32Array.from(flat.of), parent: Int32Array.from(flat.parent) },
     orderOnly: true,
-  };
-  const done = reuse(c, FLAT, flat.lnodes, ledges, opt, [...flat.of, -1, ...flat.parent]);
-  c.flatCrossings = Math.min(done.size.crossings ?? 0, done.size.declared ?? 0);
-  const last = flatKeys(c, flat.leaf, done.lnodes);
+  });
+  c.flatCrossings = Math.min(laid.crossings ?? 0, laid.declared ?? 0);
+  const last = flatKeys(c, flat.leaf, flat.lnodes);
   // Made by a factory, not written inline: V8 allocates a function literal assigned straight to a
   // property in old space, where it keeps this call's arrays alive through every scavenge until
   // the next full GC. A local (`const f = …; c.farHint = f`) works too, but terser and oxc fold it back.
-  c.farHint = farHintOf(c, done.ledges, ledgeOf, last);
+  c.farHint = farHintOf(c, ledges, ledgeOf, last);
 }
 
 // The flat graph's nodes: a layout node for each leaf (`leaf` gives its place), and for each
@@ -320,44 +316,26 @@ export function orderByFlatLayout(c: Compound): void {
   if (c.flat) flatLayout(c);
 }
 
-// The cache slot of the flat layout; a level's slot is its id, -1 for the root.
-const FLAT = -2;
-
-// Lays out a level, reusing an earlier layout of the same inputs when the levels are laid out
-// more than once.
+// Lays out a level, reusing an earlier layout of the same inputs from `c.laid`: the levels are
+// laid out more than once when they are ordered, and again in a layout done again for a title
+// (D865), where only the levels it widens change.
 export function layOutLevel(
   c: Compound,
   level: Level,
   lnodes: LNode[],
   ledges: LEdge[]
 ): { lnodes: LNode[]; ledges: LEdge[]; size: LayeredResult } {
-  return reuse(c, level.id, lnodes, ledges, c.opt);
-}
-
-// `layered` on a slot's graph, or an earlier result for the same inputs (`more` any the options
-// add). The levels are laid out more than once when they are ordered, and again in a layout
-// done again for a title (`c.shared`, D865), where only the levels the title widens change.
-function reuse(
-  c: Compound,
-  slot: number,
-  lnodes: LNode[],
-  ledges: LEdge[],
-  opt: LayeredOptions,
-  more: number[] = []
-): Laid {
-  const { laid } = c;
-  if (!c.ordered && !c.shared)
-    return { given: more, lnodes, ledges, size: layered(lnodes, ledges, opt) };
+  const { opt, laid } = c;
+  if (!laid) return { lnodes, ledges, size: layered(lnodes, ledges, opt) };
   const given = layoutInputs(lnodes, ledges);
-  given.push(...more);
-  let past = laid.get(slot);
-  if (!past) laid.set(slot, (past = []));
+  let past = laid.get(level.id);
+  if (!past) laid.set(level.id, (past = []));
   for (const p of past) {
     let same = p.given.length === given.length;
     for (let i = 0; same && i < given.length; i++) same = Object.is(p.given[i]!, given[i]!);
     if (same) return p;
   }
-  const done: Laid = { given, lnodes, ledges, size: layered(lnodes, ledges, opt) };
+  const done = { given, lnodes, ledges, size: layered(lnodes, ledges, opt) };
   past.push(done);
   return done;
 }

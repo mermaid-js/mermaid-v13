@@ -42,17 +42,14 @@ import {
 import { clearTitles, type TitleGrow } from './titles.ts';
 import { pxProfile, type LayoutMetrics } from '../units.ts';
 
-// A layout done again for titles (D865): how much each tight group widens, and the levels laid
-// out before, kept so that only the levels the widening changes are laid out again.
-interface Redo {
+// A layout done again: for its facing ports (D841), their sides and how many more tries are
+// left; for titles (D865), how much each tight group widens, and the levels laid out before, kept
+// so that only the levels the widening changes are laid out again.
+interface Again {
+  sides?: Sides;
+  tries?: number;
   titleGrow?: TitleGrow;
   cache?: Map<number, Laid[]>;
-}
-
-// A layout done again for its facing ports (D841): their sides, and how many more tries are left.
-interface Again {
-  sides: Sides;
-  tries: number;
 }
 
 // Length constants (port and loop sizes, corners, the turn breakpoint) come from
@@ -179,7 +176,7 @@ function grown(graph: LayoutGraph, dir: Dir, tight: boolean): LayoutModel {
   const hooks = gridHooks(graph.grid);
   // The levels laid out, kept for a layout done again for a title: only the levels it widens
   // change (D865).
-  const cache = hooks || !graph.groups.some((g) => g.title) ? undefined : new Map<number, Laid[]>();
+  const cache = hooks || !graph.groups.length ? undefined : new Map<number, Laid[]>();
   const first = run(graph, dir, tight, hooks, { cache });
   if (!hooks)
     return endLabels(
@@ -468,15 +465,14 @@ function run(
   rootDir: Dir,
   tight: boolean,
   hooks?: GridHooks,
-  redo: Redo = {},
-  again?: Again
+  again: Again = {}
 ): LayoutModel {
   const M = graph.metrics ?? pxProfile.engine;
   const scaled = scaler(hooks);
   // The room the frame of a group takes on the grid, and the margin the cells are counted from.
   const cell = hooks?.cell ?? 0;
   const nodeCount = graph.nodes.length;
-  const { cnodes, index, bands } = compoundNodes(graph, tight, scaled, cell, redo.titleGrow);
+  const { cnodes, index, bands } = compoundNodes(graph, tight, scaled, cell, again.titleGrow);
 
   const ends = graph.edges.map((e) => [index.get(e.source)!, index.get(e.target)!] as const);
   hooks?.roomForMembers(cnodes, ends);
@@ -485,7 +481,7 @@ function run(
   const dirOf = (i: number): Dir => directionOf(cnodes, i) ?? rootDir;
   const sideways = (i: number): boolean => runsAcross(dirOf(i));
   const widen = widener(cnodes, graph, sideways); // a node grows for the ports held past it
-  const plans = hooks ? undefined : planPorts(graph, ends, dirOf, M, widen, again?.sides);
+  const plans = hooks ? undefined : planPorts(graph, ends, dirOf, M, widen, again.sides);
   graph.nodes.forEach((n, i) => {
     cnodes[i]!.span = n.span ?? Math.max(0, (sideways(i) ? n.height : n.width) - 2 * M.corner);
   });
@@ -508,7 +504,7 @@ function run(
   });
 
   const opt = layeredOptions(graph, tight, scaled, M, hooks);
-  const total = compoundLayout(cnodes, cedges, rootDir, opt, redo.cache);
+  const total = compoundLayout(cnodes, cedges, rootDir, opt, again.cache);
 
   const margin = marginOf(graph, hooks);
   const pad = margin - cell / 2; // on the grid, a coordinate is a cell index (D78)
@@ -554,9 +550,9 @@ function run(
     groups,
     direction: rootDir,
   };
-  const tries = again?.tries ?? 4;
+  const tries = again.tries ?? 4;
   const sides = plans && tries > 0 && misfits(graph, plans, ends, dirOf, (i) => boxes[i]!);
-  if (sides) return run(graph, rootDir, tight, hooks, redo, { sides, tries: tries - 1 });
+  if (sides) return run(graph, rootDir, tight, hooks, { ...again, sides, tries: tries - 1 });
   if (plans) grow(laid, routePoints(laid), margin);
   // Named sides are not read here: `honourSides` (`@mermaid-js/core/layout/sides`) draws them
   // on the model, called by the diagram that names them, and places the end labels again (D718).

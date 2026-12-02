@@ -231,14 +231,14 @@ export function compoundLayout(
     flat: false,
     flatCrossings: 0,
     farHint: undefined,
-    laid: laid ?? new Map<number, Laid[]>(),
-    shared: laid !== undefined,
+    laid,
     total: { width: 0, height: 0 },
   };
   c.ports = budgetPorts(c);
   assignEdges(c);
   setUpOwnEdges(c);
   c.ordered = isOrdered(c);
+  if (c.ordered) c.laid ??= new Map();
   c.flat = order.length > 1 && c.ordered && order.every((level) => level.dir === rootDir);
   orderByFlatLayout(c);
   const style = styleOf(opt);

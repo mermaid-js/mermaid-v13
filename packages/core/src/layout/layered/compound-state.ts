@@ -192,8 +192,8 @@ export interface Compound {
   flat: boolean;
   flatCrossings: number;
   farHint: ((level: Level, port: PortEdge) => number) | undefined;
-  laid: Map<number, Laid[]>;
-  // Whether `laid` is kept for a layout done again (D865), so even levels laid out once go in it.
-  shared: boolean;
+  // The levels laid out, to reuse: kept when they are ordered, or for a layout done again for a
+  // title (D865); unset otherwise.
+  laid: Map<number, Laid[]> | undefined;
   total: CompoundResult;
 }
