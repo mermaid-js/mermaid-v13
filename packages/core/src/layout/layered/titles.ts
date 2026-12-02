@@ -23,12 +23,12 @@ export function clearTitles(
   for (let pass = 0; ; pass++) {
     const need: TitleGrow = new Map();
     // Every route segment once per pass, as its x span then its y span.
-    const segs: number[] = [];
+    const spans: number[] = [];
     for (const { points: p } of cur.edges.values())
       for (let i = 1; i < p.length; i++) {
         const a = p[i - 1]!;
         const b = p[i]!;
-        segs.push(Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y));
+        spans.push(Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y));
       }
     for (const g of graph.groups) {
       const box = cur.groups.get(g.id)!;
@@ -42,14 +42,14 @@ export function clearTitles(
       const room = hw - Math.max(g.padding.left, g.padding.right) - half;
       const lim = Math.max(hw, room + reach);
       const taken: (readonly [number, number])[] = [];
-      for (let k = 0; k < segs.length; k += 4)
+      for (let k = 0; k < spans.length; k += 4)
         if (
-          segs[k + 2]! < y + rh &&
-          segs[k + 3]! > y - rh &&
-          segs[k + 1]! >= box.x - lim &&
-          segs[k]! <= box.x + lim
+          spans[k + 2]! < y + rh &&
+          spans[k + 3]! > y - rh &&
+          spans[k + 1]! >= box.x - lim &&
+          spans[k]! <= box.x + lim
         )
-          taken.push([segs[k]! - reach, segs[k + 1]! + reach]);
+          taken.push([spans[k]! - reach, spans[k + 1]! + reach]);
       const hit = (c: number, d: number): boolean =>
         taken.some(([lo, hi]) => c > lo + d && c < hi - d);
       if (!hit(x, grow.has(g.id) ? 0 : gap)) continue;
