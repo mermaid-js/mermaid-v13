@@ -5,6 +5,9 @@
 Mermaid V13 => Moved to the real mermaid repo. Archived
 </h1>
 <p align="center">
+The code has moved to the <code>mermaid-v13</code> branch of <a href="https://github.com/mermaid-js/mermaid">mermaid-js/mermaid</a>. This repository is kept only for its issue tracker, which holds v13 execution specs and their implementation tickets. <b>Report bugs and request features in <a href="https://github.com/mermaid-js/mermaid/issues">mermaid-js/mermaid</a></b>.
+</p>
+<p align="center">
 Generate diagrams from Markdown-like text.
 <p>
 <p align="center">
