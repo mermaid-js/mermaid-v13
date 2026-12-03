@@ -1,8 +1,8 @@
 <p align="center">
 <img src="https://raw.githubusercontent.com/mermaid-js/mermaid/develop/docs/public/favicon.svg" height="150">
 </p>
-<h1 align="center">
-Mermaid
+<h1 align="center" style="color: #ff0000; font-weight: bold">
+Mermaid V13 => Moved to the real mermaid repo. Archived
 </h1>
 <p align="center">
 Generate diagrams from Markdown-like text.
